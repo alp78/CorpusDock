@@ -4,8 +4,8 @@
 
 CorpusDock ingests local documents, preserves their source anchors, and returns exact
 full-text evidence that agents can cite and people can verify. Codex, Claude Code, and
-ordinary shells can invoke the same provider-neutral CLI. The reserved `mcp` subcommand
-is a scaffold and is not yet an operational adapter.
+ordinary shells can invoke the same provider-neutral CLI, and `corpusdock mcp` serves
+one corpus to any MCP client on the same machine.
 
 ## Project status
 
@@ -65,6 +65,19 @@ execution provider is unavailable:
 uv sync --extra local-models-cuda
 corpusdock sync ./documents --sentence-device cuda
 ```
+
+On a Mac with Apple silicon, install the PyTorch sentence runtime and request the GPU
+as `mps`. ONNX Runtime reaches Apple GPUs only through CoreML, which does not support
+this model's input sizes, so CorpusDock loads the same model's PyTorch weights in half
+precision. As with CUDA, a missing GPU is an error and never a silent fallback:
+
+```bash
+uv sync --extra local-models-mps --extra semantic
+corpusdock sync ./documents --sentence-device mps
+```
+
+The device is recorded with each chunk artifact but is not part of its identity, so
+chunks made on one device are reused on another.
 
 ## Ingestion contract
 
@@ -191,12 +204,14 @@ corpusdock search "how teams preserve operational knowledge" \
   --retrieval hybrid --device cuda
 ```
 
+On Apple silicon, the same commands take `--device mps`.
+
 ### Evidence-grounded local analysis
 
 CorpusDock can turn exact retrieval chunks into reviewable concept mentions, claims,
 stance, and relations without sending passages to a hosted model. The portable
-Transformers runtime works on CPU or CUDA; the optional vLLM runtime provides the
-selected high-throughput NVIDIA path.
+Transformers runtime works on CPU, CUDA, or Apple `mps`; the optional vLLM runtime
+provides the selected high-throughput NVIDIA path.
 
 Install vLLM and first run the public regression gate:
 
@@ -248,7 +263,9 @@ is retained rather than silently reconciled. Candidates are not accepted facts u
 reviewed.
 
 For the portable fallback, install `.[analysis]` and omit
-`--analysis-runtime vllm`. Transformers also supports the optional
+`--analysis-runtime vllm`. On Apple silicon, pass `--device mps --dtype bfloat16`; it
+is far slower than vLLM on CUDA, so time a small `--limit` pilot before a whole corpus.
+Transformers also supports the optional
 `.[analysis,analysis-cuda]` bitsandbytes bakeoff path. Neither dynamic vLLM FP8 nor a
 larger 9B NF4 model beat the selected BF16 profile on the versioned quality gate, so
 faster or larger configurations are not selected at the expense of fidelity. See the
@@ -289,6 +306,33 @@ The projection lives in ignored `.corpusdock/graph.sqlite3`. It does not copy or
 source paths or the exact index's excerpt records; those are resolved from the current
 exact index only when queried. A corpus change, selected-run change, candidate review,
 or checksum mismatch makes the graph stale or invalid and requires a rebuild.
+
+## Serve a corpus to an MCP client
+
+`corpusdock mcp` offers one corpus over standard input and output. A command-line
+search by meaning loads the embedding model on every call; the server loads it once, on
+the first query that needs it, and a session that never searches never loads it.
+
+```bash
+uv sync --extra local-models-mps --extra semantic --extra mcp   # on a Mac
+claude mcp add my-library --scope user -- \
+  /path/to/CorpusDock/.venv/bin/corpusdock mcp \
+  --project /path/to/corpus-project --model-cache /path/to/models --device mps
+```
+
+| Tool | Answers |
+|---|---|
+| `search` | Ranked passages with book, page or section, and exact text; semantic by default, hybrid or lexical on request |
+| `read` | One passage with up to three neighbours on each side, in document order |
+| `sources` | The documents in the corpus and how many passages each has |
+| `verify` | Whether a passage still matches the original file on disk |
+| `concepts` | Concepts and their supporting passages; offered only when a graph was built |
+
+Every tool is read-only: `sync`, `embed`, and `graph build` stay with the CLI, and a
+running server takes up a rebuilt index at its next query. When the semantic index is
+missing or stale, a search falls back to words alone and says so in its answer.
+Passages are sent to the connected client, so a client backed by a hosted model sends
+what it reads to that provider.
 
 ## Retrieval evaluation
 

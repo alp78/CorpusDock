@@ -40,6 +40,7 @@ from corpusdock.chunking import (
     DEFAULT_SENTENCE_DEVICE,
     DEFAULT_SENTENCE_MODEL,
     DEFAULT_TARGET_CHARACTERS,
+    SENTENCE_DEVICES,
     ChunkingError,
     chunk_coverage_report,
     chunk_extraction_artifact,
@@ -83,6 +84,7 @@ from corpusdock.manifest import (
     find_project_root,
 )
 from corpusdock.hybrid import HybridSearchBackend
+from corpusdock.mcp_server import CorpusQueryError, CorpusReader, serve
 from corpusdock.retrieval import (
     DEFAULT_SEARCH_LIMIT,
     MAX_SEARCH_LIMIT,
@@ -144,7 +146,7 @@ def _add_embedding_options(
     parser.add_argument(
         "--device",
         default="cpu",
-        help="Local inference device understood by the runtime (default: cpu).",
+        help="Local inference device: cpu, cuda, or mps for an Apple GPU (default: cpu).",
     )
     parser.add_argument(
         "--embedding-batch-size",
@@ -197,7 +199,7 @@ def _add_analysis_model_options(parser: argparse.ArgumentParser) -> None:
     parser.add_argument(
         "--device",
         default="cpu",
-        help="Local inference device understood by PyTorch (default: cpu).",
+        help="Local inference device: cpu, cuda, or mps for an Apple GPU (default: cpu).",
     )
     parser.add_argument(
         "--dtype",
@@ -327,9 +329,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     ingest_parser.add_argument(
         "--sentence-device",
-        choices=("cpu", "cuda"),
+        choices=SENTENCE_DEVICES,
         default=DEFAULT_SENTENCE_DEVICE,
-        help="Local SaT inference device (default: cpu).",
+        help="Local SaT inference device; mps is an Apple GPU (default: cpu).",
     )
     ingest_parser.add_argument(
         "--target-characters",
@@ -389,9 +391,9 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sync_parser.add_argument(
         "--sentence-device",
-        choices=("cpu", "cuda"),
+        choices=SENTENCE_DEVICES,
         default=DEFAULT_SENTENCE_DEVICE,
-        help="Local SaT inference device (default: cpu).",
+        help="Local SaT inference device; mps is an Apple GPU (default: cpu).",
     )
     sync_parser.add_argument(
         "--target-characters",
@@ -680,8 +682,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     verify_parser.set_defaults(handler=_verify_evidence)
 
-    mcp_parser = commands.add_parser("mcp", help="Run the optional local MCP adapter.")
-    mcp_parser.set_defaults(handler=_not_implemented)
+    mcp_parser = commands.add_parser(
+        "mcp",
+        help="Serve one corpus to a local MCP client over standard input and output.",
+    )
+    mcp_parser.add_argument(
+        "--project",
+        help="Initialized CorpusDock project directory (defaults to the nearest project).",
+    )
+    mcp_parser.add_argument(
+        "--name",
+        help="Server name shown to the client (default: the project directory's name).",
+    )
+    _add_embedding_options(
+        mcp_parser,
+        default_model=None,
+        include_truncation=False,
+    )
+    mcp_parser.set_defaults(handler=_serve_mcp)
 
     doctor_parser = commands.add_parser(
         "doctor", help="Report local extraction and chunk coverage."
@@ -698,12 +716,14 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _not_implemented(args: argparse.Namespace) -> int:
-    print(
-        f"The '{args.command}' command is part of the CorpusDock scaffold and is not "
-        "implemented yet."
+def _serve_mcp(args: argparse.Namespace) -> int:
+    project_root = _resolve_project_root(args.project).resolve()
+    reader = CorpusReader(
+        project_root,
+        lambda descriptor: _semantic_query_provider(project_root, descriptor, args),
     )
-    return 2
+    serve(reader, name=args.name or project_root.name)
+    return 0
 
 
 def _build_concept_graph(args: argparse.Namespace) -> int:
@@ -1662,6 +1682,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         AnalysisStoreError,
         AnalysisEvaluationError,
         ConceptGraphError,
+        CorpusQueryError,
     ) as error:
         print(f"corpusdock: error: {error}", file=sys.stderr)
         return 1

@@ -463,6 +463,11 @@ def _runtime_versions(device: object) -> tuple[str | None, str | None, str | Non
     except ImportError:  # pragma: no cover - Sentence Transformers imports torch
         return None, None, None
     framework_version = str(getattr(torch, "__version__", "unknown"))
+    if getattr(device, "type", None) == "mps":
+        try:
+            return framework_version, None, str(torch.backends.mps.get_name())
+        except (AttributeError, RuntimeError):
+            return framework_version, None, None
     if getattr(device, "type", None) != "cuda":
         return framework_version, None, None
     try:

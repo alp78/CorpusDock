@@ -236,6 +236,17 @@ def test_sync_parser_and_analysis_input_option_are_authoritative() -> None:
     assert analyze.input == "books"
 
 
+def test_every_stage_accepts_an_apple_gpu() -> None:
+    parse = build_parser().parse_args
+
+    assert parse(["ingest", "a", "--sentence-device", "mps"]).sentence_device == "mps"
+    assert parse(["sync", "a", "--sentence-device", "mps"]).sentence_device == "mps"
+    for command in (["embed"], ["search", "q"], ["analyze"], ["mcp"]):
+        assert parse([*command, "--device", "mps"]).device == "mps"
+    with pytest.raises(SystemExit):
+        parse(["sync", "a", "--sentence-device", "coreml"])
+
+
 def test_analysis_scans_configured_input_before_loading_the_model(
     tmp_path, monkeypatch: pytest.MonkeyPatch, capsys
 ) -> None:  # type: ignore[no-untyped-def]

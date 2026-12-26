@@ -6,6 +6,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from corpusdock import analysis_models
 from corpusdock.analysis_models import (
     AnalysisModelError,
     TransformersStructuredExtractionProvider,
@@ -101,6 +102,22 @@ def test_quantization_requires_cuda_before_model_resolution(tmp_path: Path) -> N
         )
 
     assert captured.value.code == "analysis_quantization_device_invalid"
+
+
+def test_missing_apple_gpu_is_reported_before_model_resolution(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    mps = SimpleNamespace(is_available=lambda: False)
+    monkeypatch.setattr(
+        analysis_models,
+        "_analysis_dependencies",
+        lambda: {"torch": SimpleNamespace(backends=SimpleNamespace(mps=mps))},
+    )
+
+    with pytest.raises(AnalysisModelError, match="Apple GPU") as captured:
+        TransformersStructuredExtractionProvider(tmp_path, device="mps")
+
+    assert captured.value.code == "analysis_device_unavailable"
 
 
 def test_unknown_structured_output_is_rejected_before_model_resolution(

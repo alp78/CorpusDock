@@ -11,7 +11,7 @@ import json
 import os
 from pathlib import Path
 import re
-from typing import Any, Literal, Protocol
+from typing import Any, Literal, Protocol, get_args
 from uuid import uuid4
 import warnings
 
@@ -34,7 +34,8 @@ DEFAULT_MAX_CHARACTERS = 1_800
 DEFAULT_OVERLAP_SENTENCES = 1
 
 ChunkingStatus = Literal["complete", "partial", "failed"]
-SentenceDevice = Literal["cpu", "cuda"]
+SentenceDevice = Literal["cpu", "cuda", "mps"]
+SENTENCE_DEVICES: tuple[str, ...] = get_args(SentenceDevice)
 
 
 class ChunkingError(Exception):
@@ -124,13 +125,14 @@ class SaTSentenceProcessor:
         try:
             sat_type = getattr(import_module(module_name), "SaT")
         except ImportError as error:
-            extra = "local-models-cuda" if device == "cuda" else "local-models"
+            extra = "local-models" if device == "cpu" else f"local-models-{device}"
             raise ChunkingError(
                 "sentence_model_unavailable",
                 f"SaT on {device} requires the {extra} extra: "
                 f"run 'uv sync --extra {extra}'.",
             ) from error
-        providers = _onnx_providers_for(device)
+        if device == "mps":
+            _require_mps()
         self.name = SAT_PROCESSOR_NAME
         self.version = SAT_PROCESSOR_VERSION
         self.model_name = model_name
@@ -138,7 +140,19 @@ class SaTSentenceProcessor:
         self.backend_name = backend_name
         self.backend_version = backend_version
         try:
-            self._model = sat_type(model_name, ort_providers=providers)
+            if device == "mps":
+                # ONNX Runtime reaches Apple hardware only through CoreML, which
+                # cannot take this model's dynamic input sizes. The same weights run
+                # on the GPU through PyTorch. Half precision matches the ONNX file.
+                # Both calls change the model in place and return its inner network,
+                # so chaining them would lose the splitter.
+                self._model = sat_type(model_name)
+                self._model.half()
+                self._model.to("mps")
+            else:
+                self._model = sat_type(
+                    model_name, ort_providers=_onnx_providers_for(device)
+                )
             if device == "cuda":
                 active_providers = _active_onnx_providers(self._model)
                 if "CUDAExecutionProvider" not in active_providers:
@@ -198,15 +212,37 @@ class SaTSentenceProcessor:
         return results
 
 
-def _sat_backend_identity(device: str) -> tuple[str, str, str, str]:
-    if not isinstance(device, str) or device not in {"cpu", "cuda"}:
+def _validate_sentence_device(device: object) -> None:
+    if not isinstance(device, str) or device not in SENTENCE_DEVICES:
         raise ChunkingError(
             "sentence_device_invalid",
-            "Sentence device must be 'cpu' or 'cuda'.",
+            f"Sentence device must be one of: {', '.join(SENTENCE_DEVICES)}.",
         )
+
+
+def _require_mps() -> None:
+    try:
+        available = bool(import_module("torch").backends.mps.is_available())
+    except (ImportError, AttributeError) as error:
+        raise ChunkingError(
+            "sentence_mps_unavailable",
+            "Apple GPU sentence processing requires PyTorch; "
+            "run 'uv sync --extra local-models-mps'.",
+        ) from error
+    if not available:
+        raise ChunkingError(
+            "sentence_mps_unavailable",
+            "Apple GPU sentence processing was requested, but PyTorch cannot access "
+            "an Apple GPU here; use --sentence-device cpu.",
+        )
+
+
+def _sat_backend_identity(device: str) -> tuple[str, str, str, str]:
+    _validate_sentence_device(device)
     candidates = (
         (("wtpsplit", "wtpsplit", "wtpsplit.SaT"),)
-        if device == "cuda"
+        # The light package carries only the ONNX model, so both GPUs need the full one.
+        if device != "cpu"
         else (
             ("wtpsplit-lite", "wtpsplit_lite", "wtpsplit-lite.SaT"),
             ("wtpsplit", "wtpsplit", "wtpsplit.SaT"),
@@ -681,11 +717,7 @@ def sentence_processor_identity(
             )
         return RuleSentenceProcessor.name, RuleSentenceProcessor.version, "none"
     if name == "sat":
-        if not isinstance(device, str) or device not in {"cpu", "cuda"}:
-            raise ChunkingError(
-                "sentence_device_invalid",
-                "Sentence device must be 'cpu' or 'cuda'.",
-            )
+        _validate_sentence_device(device)
         return SAT_PROCESSOR_NAME, SAT_PROCESSOR_VERSION, model_name
     raise ChunkingError(
         "sentence_processor_unknown", f"Unknown sentence processor '{name}'."

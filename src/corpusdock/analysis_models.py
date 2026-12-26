@@ -340,6 +340,12 @@ class TransformersStructuredExtractionProvider:
                 "analysis_device_unavailable",
                 "CUDA was requested but the local PyTorch runtime cannot access it.",
             )
+        if device.startswith("mps") and not torch.backends.mps.is_available():
+            raise AnalysisModelError(
+                "analysis_device_unavailable",
+                "An Apple GPU was requested but the local PyTorch runtime cannot "
+                "access one.",
+            )
         started = clock()
         try:
             resolved_path, public_model_id, resolved_revision, fingerprint = (
@@ -460,6 +466,11 @@ class TransformersStructuredExtractionProvider:
                 accelerator_name = str(torch.cuda.get_device_name(model_device))
                 torch.cuda.reset_peak_memory_stats(model_device)
             except (RuntimeError, ValueError):
+                pass
+        elif str(model_device).startswith("mps"):
+            try:
+                accelerator_name = str(torch.backends.mps.get_name())
+            except (AttributeError, RuntimeError):
                 pass
         model_dtype = str(getattr(loaded_model, "dtype", dtype)).removeprefix("torch.")
         prompt_digest = analysis_prompt_sha256(resolved_style)

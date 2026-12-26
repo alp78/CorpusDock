@@ -26,12 +26,19 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=8.0"]
+dev = ["mcp>=2.0,<3", "pytest>=8.0"]
 local-models = [
     "wtpsplit-lite>=0.2,<1",
 ]
 local-models-cuda = [
     "wtpsplit[onnx-gpu]>=2.2,<3",
+]
+mcp = [
+    "mcp>=2.0,<3",
+]
+local-models-mps = [
+    "torch>=2.8",
+    "wtpsplit>=2.2,<3",
 ]
 semantic = [
     "sentence-transformers>=5.4,<6",

@@ -2,9 +2,11 @@ from __future__ import annotations
 
 from copy import deepcopy
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
+from corpusdock import chunking
 from corpusdock.chunking import (
     CHUNK_ALGORITHM_VERSION,
     CHUNK_SCHEMA_VERSION,
@@ -264,6 +266,82 @@ def test_sentence_processor_device_selection_is_explicit() -> None:
     assert model == "sat-12l-sm"
     with pytest.raises(ChunkingError, match="runs on CPU"):
         sentence_processor_from("rule", device="cuda")
+
+
+class _FakeSaT:
+    """Record what the splitter was asked to do, as the PyTorch runtime behaves."""
+
+    def __init__(self, model_name: str, **options: object) -> None:
+        self.calls: list[object] = [(model_name, options)]
+
+    def half(self) -> object:
+        self.calls.append("half")
+        return object()
+
+    def to(self, device: str) -> object:
+        self.calls.append(device)
+        return object()
+
+    def split(self, texts, **options):  # type: ignore[no-untyped-def]
+        assert options["split_on_input_newlines"] is False
+        return ([text] for text in texts)
+
+
+def _fake_runtime(monkeypatch: pytest.MonkeyPatch, *, gpu: bool, torch: bool = True):  # type: ignore[no-untyped-def]
+    mps = SimpleNamespace(is_available=lambda: gpu)
+    modules = {"wtpsplit": SimpleNamespace(SaT=_FakeSaT)}
+    if torch:
+        modules["torch"] = SimpleNamespace(backends=SimpleNamespace(mps=mps))
+
+    def load(name: str) -> object:
+        if name not in modules:
+            raise ImportError(name)
+        return modules[name]
+
+    monkeypatch.setattr(chunking, "import_module", load)
+
+
+def test_apple_gpu_runs_the_pytorch_model_in_half_precision(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    _fake_runtime(monkeypatch, gpu=True)
+
+    processor = sentence_processor_from("sat", device="mps")
+
+    # No ONNX provider is named: the ONNX model cannot run on this GPU.
+    assert processor._model.calls == [("sat-12l-sm", {}), "half", "mps"]
+    assert processor.device == "mps"
+    assert processor.backend_name == "wtpsplit.SaT"
+    assert processor.split_many(["One. Two."]) == (("One. Two.",),)
+
+
+@pytest.mark.parametrize(
+    ("runtime", "message"),
+    [
+        ({"gpu": False}, "cannot access an Apple GPU"),
+        ({"gpu": False, "torch": False}, "--extra local-models-mps"),
+    ],
+)
+def test_apple_gpu_never_falls_back_silently(
+    monkeypatch: pytest.MonkeyPatch, runtime: dict[str, bool], message: str
+) -> None:
+    _fake_runtime(monkeypatch, **runtime)
+
+    with pytest.raises(ChunkingError, match=message) as captured:
+        sentence_processor_from("sat", device="mps")
+
+    assert captured.value.code == "sentence_mps_unavailable"
+
+
+def test_chunks_are_reusable_whichever_device_made_them() -> None:
+    identities = {
+        sentence_processor_identity("sat", device=device)
+        for device in ("cpu", "cuda", "mps")
+    }
+
+    assert len(identities) == 1
+    with pytest.raises(ChunkingError, match="cpu, cuda, mps"):
+        sentence_processor_identity("sat", device="tpu")  # type: ignore[arg-type]
 
 
 def test_legacy_sat_artifact_is_reusable_under_stable_processor_identity() -> None:
