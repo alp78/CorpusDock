@@ -1,11 +1,145 @@
+![CorpusDock](assets/logo.svg)
+
 # CorpusDock
 
-**Citation-aware local document ingestion and retrieval for AI agents.**
+**Your documents, searched by AI that shows its sources.** CorpusDock reads the books, reports and procedures on your computer and finds the exact passage that answers a question, with the document and the page or section. An AI assistant such as Claude Code can use it as a library and quote it, and you can check every quotation against the original file.
 
-CorpusDock ingests local documents, preserves their source anchors, and returns exact
-full-text evidence that agents can cite and people can verify. Codex, Claude Code, and
-ordinary shells can invoke the same provider-neutral CLI, and `corpusdock mcp` serves
-one corpus to any MCP client on the same machine.
+- **Free and open source**, under the [Apache 2.0 licence](LICENSE)
+- **Runs on Windows, macOS and Linux**, with no account and no subscription
+- **Your documents stay on your computer.** Reading, indexing and searching are local ([details](#where-your-data-goes))
+
+## What it does
+
+- **Reads** PDF, Word (`.docx`), EPUB, MOBI and text files. Scanned PDF pages without a text layer are reported, never guessed.
+- **Finds** passages by their words, by their meaning, or both. The question "after hours entry rules" finds "Night access requires a written permit".
+- **Cites** the document and the page, section or lines of every passage.
+- **Verifies** that a quoted passage still matches the original file.
+- **Connects** to AI assistants through MCP, the common protocol for giving an assistant new tools.
+
+```mermaid
+flowchart LR
+    A[Your documents] --> B[Read and split<br/>into passages]
+    B --> C[(Local index)]
+    Q[Question] --> D[Search by words<br/>and by meaning]
+    C --> D
+    D --> E[Exact passage<br/>and its source]
+    E --> F[You or your assistant]
+    E --> G[Check against<br/>the original file]
+```
+
+## Installation
+
+You need about ten minutes and an internet connection. uv, the only tool to install, brings the right Python and every component.
+
+### Windows
+
+1. Open the Start menu, type `PowerShell` and open it. Install Git and uv, then close the window and open a new one:
+
+   ```powershell
+   winget install --id Git.Git -e
+   powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
+   ```
+
+### macOS
+
+1. Open the **Terminal** application and install uv, then open a new Terminal window:
+
+   ```bash
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   ```
+
+macOS may offer to install the command line developer tools the first time you use `git`. Accept, wait for the end, then repeat the command.
+
+### Linux
+
+1. Install `git` and `curl` with your package manager, then uv. Open a new terminal afterwards. On Ubuntu and Debian:
+
+   ```bash
+   sudo apt install git curl
+   curl -LsSf https://astral.sh/uv/install.sh | sh
+   ```
+
+### Common steps
+
+The commands are the same on the three systems.
+
+1. **Download CorpusDock.**
+
+   ```bash
+   git clone https://github.com/alp78/CorpusDock
+   cd CorpusDock
+   uv sync --extra local-models
+   ```
+
+2. **Create a folder for your documents**, then copy your files into it.
+
+   ```bash
+   mkdir documents
+   ```
+
+3. **Prepare the library.** The first run downloads the model that splits text into sentences, about 560 MB. Repeat the second command whenever you add, change or remove a file.
+
+   ```bash
+   uv run corpusdock init .
+   uv run corpusdock sync ./documents
+   ```
+
+4. **Search.**
+
+   ```bash
+   uv run corpusdock search "written permit"
+   ```
+
+   Each result gives the source, a code that starts with `ev-` and the exact text. To check a passage against the original file, copy its code:
+
+   ```bash
+   uv run corpusdock verify ev-<code>
+   ```
+
+`uv run corpusdock doctor` shows the state of the library at any time. For a trial without any model download, add `--sentence-processor rule` to the `sync` command.
+
+### Search by meaning
+
+This option finds passages that express your idea in other words. It installs about 800 MB of components and downloads a 1.1 GB model once.
+
+```bash
+uv sync --extra local-models --extra semantic
+uv run corpusdock embed --allow-model-download
+uv run corpusdock search "after hours entry rules" --retrieval hybrid
+```
+
+Repeat `embed` after each `sync` that changes the documents. A graphics card speeds this up. For NVIDIA cards and Macs with an Apple chip, see [Persistent local semantic and hybrid search](#persistent-local-semantic-and-hybrid-search).
+
+### Connect your AI assistant
+
+With search by meaning in place, add the connection and register the library in your assistant. This example uses [Claude Code](https://code.claude.com/docs/en/setup). Replace both paths with the full path of your `CorpusDock` folder.
+
+```bash
+uv sync --extra local-models --extra semantic --extra mcp
+claude mcp add my-library --scope user -- /path/to/CorpusDock/.venv/bin/corpusdock mcp --project /path/to/CorpusDock
+```
+
+On Windows, the program is `C:\path\to\CorpusDock\.venv\Scripts\corpusdock.exe`.
+
+Then ask your assistant a question and tell it to use `my-library`. The assistant can search, read and verify. It cannot change your documents. [Serve a corpus to an MCP client](#serve-a-corpus-to-an-mcp-client) lists the tools it receives.
+
+## Where your data goes
+
+- **Your files, the index and the models** stay on your computer. Your original files are never modified.
+- **Model downloads** are the only connections CorpusDock makes. They fetch public files and send no text from your documents.
+- **A connected assistant** receives the passages it asks for. If it runs in the cloud, those passages go to its provider.
+
+## Licence and author
+
+CorpusDock is published under the [Apache 2.0 licence](LICENSE). You may use, change and redistribute it, companies included, as long as you keep the copyright notice and the [NOTICE](NOTICE) file. The software comes without warranty. It is a pre-1.0 version, so commands may still change.
+
+Designed and developed by [PERINGER](https://peringer.ch), IT services in French-speaking Switzerland: data platforms, AI and custom software.
+
+---
+
+# Technical reference
+
+The rest of this page documents every command, guarantee and measurement. The examples use Bash and an activated environment (`source .venv/bin/activate`). Without activating it, put `uv run` before each command.
 
 ## Project status
 
