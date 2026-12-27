@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
+from threading import Barrier, BrokenBarrierError
 
 import pytest
 
+from corpusdock import embeddings
 from corpusdock.chunking import (
     RuleSentenceProcessor,
     chunk_extraction_artifact,
@@ -14,6 +17,7 @@ from corpusdock.embeddings import (
     EmbeddingError,
     EmbeddingModelInfo,
     InMemorySemanticSearchBackend,
+    SentenceTransformersEmbeddingProvider,
     _cached_model_snapshot,
     _download_file_allowlist,
 )
@@ -243,3 +247,50 @@ def test_cached_model_snapshot_resolves_one_revision_without_a_network_ref(
             model="example/embedding-model",
             revision=None,
         )
+
+
+def test_one_text_batch_at_a_time_reaches_the_model(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # Two threads that meet inside the model pass the barrier. A caller that is alone
+    # waits there in vain, so the test needs no luck with the timing.
+    meeting = Barrier(2)
+    met: list[str] = []
+
+    class SharedModel:
+        device = "cpu"
+        dtype = "torch.float32"
+        prompts: dict[str, str] = {}
+
+        def __init__(self, *_: object, **__: object) -> None: ...
+
+        def get_embedding_dimension(self) -> int:
+            return 2
+
+        def get_max_seq_length(self) -> int:
+            return 512
+
+        def _encode(self, texts: list[str], **_: object) -> list[list[float]]:
+            try:
+                meeting.wait(timeout=0.2)
+                met.extend(texts)
+            except BrokenBarrierError:
+                meeting.reset()
+            return [[1.0, 0.0] for _ in texts]
+
+        encode_query = encode_document = _encode
+
+    monkeypatch.setattr(
+        embeddings, "_embedding_dependencies", lambda: (SharedModel, None, None)
+    )
+    (tmp_path / "config.json").write_text("{}", encoding="utf-8")
+    provider = SentenceTransformersEmbeddingProvider(tmp_path)
+
+    with ThreadPoolExecutor(max_workers=3) as pool:
+        answers = [
+            pool.submit(provider.embed_queries, ("first",)),
+            pool.submit(provider.embed_documents, ("second",)),
+            pool.submit(provider.embed_queries, ("third",)),
+        ]
+        assert [answer.result(timeout=10) for answer in answers] == [[[1.0, 0.0]]] * 3
+    assert met == []

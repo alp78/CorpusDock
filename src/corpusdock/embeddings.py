@@ -9,6 +9,7 @@ from importlib.metadata import PackageNotFoundError, version as package_version
 import json
 from pathlib import Path
 import re
+from threading import Lock
 from time import perf_counter
 from typing import Any, Protocol
 
@@ -230,6 +231,9 @@ class SentenceTransformersEmbeddingProvider:
         )
 
         self._model = loaded_model
+        # The MCP server answers each call on a thread of its own. Two that ran a
+        # freshly loaded model on an Apple GPU together never came back.
+        self._inference = Lock()
         self._batch_size = batch_size
         self._show_progress = show_progress
         self._info = EmbeddingModelInfo(
@@ -279,14 +283,15 @@ class SentenceTransformersEmbeddingProvider:
         clean_texts = _embedding_texts(texts)
         method = self._model.encode_query if query else self._model.encode_document
         try:
-            vectors = method(
-                list(clean_texts),
-                batch_size=self._batch_size,
-                show_progress_bar=self._show_progress,
-                convert_to_numpy=True,
-                normalize_embeddings=True,
-            )
-            self._record_accelerator_memory()
+            with self._inference:
+                vectors = method(
+                    list(clean_texts),
+                    batch_size=self._batch_size,
+                    show_progress_bar=self._show_progress,
+                    convert_to_numpy=True,
+                    normalize_embeddings=True,
+                )
+                self._record_accelerator_memory()
             return vectors
         except Exception as error:
             kind = "query" if query else "document"
