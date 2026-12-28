@@ -2,6 +2,12 @@
 
 # CorpusDock
 
+[![Test](https://github.com/alp78/CorpusDock/actions/workflows/test.yml/badge.svg)](https://github.com/alp78/CorpusDock/actions/workflows/test.yml)
+[![Licence](https://img.shields.io/badge/licence-Apache_2.0-0E3A43)](LICENSE)
+![Python](https://img.shields.io/python/required-version-toml?tomlFilePath=https%3A%2F%2Fraw.githubusercontent.com%2Falp78%2FCorpusDock%2Fmain%2Fpyproject.toml&logo=python&logoColor=white)
+![Windows, macOS and Linux](https://img.shields.io/badge/platforms-Windows_%7C_macOS_%7C_Linux-4B6B73)
+![Documents stay on your computer](https://img.shields.io/badge/documents-stay_on_your_computer-10B981)
+
 **Your documents, searched by AI that shows its sources.** CorpusDock reads the books, reports and procedures on your computer and finds the exact passage that answers a question, with the document and the page or section. An AI assistant such as Claude Code can use it as a library and quote it, and you can check every quotation against the original file.
 
 - **Free and open source**, under the [Apache 2.0 licence](LICENSE)
