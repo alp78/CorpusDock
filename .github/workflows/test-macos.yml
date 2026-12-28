@@ -1,0 +1,18 @@
+# GitHub often has no macOS runner free and cancels a job it could not place
+# after fifteen minutes. That fails the whole run, even when the job is allowed
+# to fail. The macOS tests therefore run in a workflow of their own, so that
+# Test and its badge say what Linux and Windows found.
+name: Test on macOS
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    uses: ./.github/workflows/test-on.yml
+    with:
+      os: '["macos-latest"]'

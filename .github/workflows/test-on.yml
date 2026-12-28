@@ -1,0 +1,32 @@
+# The test job, for the systems its caller names. Test calls it for Linux and
+# Windows, Test on macOS calls it for macOS.
+name: Test on given systems
+
+on:
+  workflow_call:
+    inputs:
+      os:
+        description: The runner labels to test on, as a JSON list
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: ${{ matrix.os }}, Python ${{ matrix.python }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: ${{ fromJSON(inputs.os) }}
+        python: ["3.11", "3.13"]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@v9.0.0
+      - run: uv sync --extra dev --extra local-models --python ${{ matrix.python }}
+      - run: uv run --python ${{ matrix.python }} pytest
