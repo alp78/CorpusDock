@@ -15,6 +15,10 @@ jobs:
         os: [ubuntu-latest, macos-latest, windows-latest]
         python: ["3.11", "3.13"]
     runs-on: ${{ matrix.os }}
+    # GitHub often has no macOS runner free, and cancels a job it could not
+    # place after fifteen minutes. A macOS job that fails or never starts is
+    # still shown as failed, and no longer fails the run with it.
+    continue-on-error: ${{ matrix.os == 'macos-latest' }}
     steps:
       - uses: actions/checkout@v6
       - uses: actions/setup-python@v6
