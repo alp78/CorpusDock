@@ -1,7 +1,6 @@
 # Local data directory
 
-This directory documents local-only data locations. Do not commit source documents,
-extracted text, databases, embeddings, or model weights.
+This directory documents local-only data locations. Do not commit source documents, extracted text, databases, embeddings, or model weights.
 
 Suggested local layout:
 

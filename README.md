@@ -8,19 +8,32 @@
 ![Windows, macOS and Linux](https://img.shields.io/badge/platforms-Windows_%7C_macOS_%7C_Linux-4B6B73)
 ![Documents stay on your computer](https://img.shields.io/badge/documents-stay_on_your_computer-10B981)
 
-**Your documents, searched by AI that shows its sources.** CorpusDock reads the books, reports and procedures on your computer and finds the exact passage that answers a question, with the document and the page or section. An AI assistant such as Claude Code can use it as a library and quote it, and you can check every quotation against the original file.
+CorpusDock reads the books, reports and procedures on your computer and finds the exact passage that answers a question, with the document and the page or section. An AI assistant such as Claude Code can use it as a library and quote it, and you can check every quotation against the original file.
 
-- **Free and open source**, under the [Apache 2.0 licence](LICENSE)
-- **Runs on Windows, macOS and Linux**, with no account and no subscription
-- **Your documents stay on your computer.** Reading, indexing and searching are local ([details](#where-your-data-goes))
+- **Free and open source:** the code is published under the [Apache 2.0 licence](LICENSE).
+- **Windows, macOS and Linux:** no account and no subscription are needed.
+- **Documents on your computer:** reading, indexing and searching are local ([details](#where-your-data-goes)).
 
-## What it does
+## Features
 
-- **Reads** PDF, Word (`.docx`), EPUB, MOBI and text files. Scanned PDF pages without a text layer are reported, never guessed.
-- **Finds** passages by their words, by their meaning, or both. The question "after hours entry rules" finds "Night access requires a written permit".
-- **Cites** the document and the page, section or lines of every passage.
-- **Verifies** that a quoted passage still matches the original file.
-- **Connects** to AI assistants through MCP, the common protocol for giving an assistant new tools.
+**Reading**
+
+- Formats: PDF, Word (`.docx`), EPUB, MOBI and text files
+- Scanned PDF pages without a text layer are reported, never guessed.
+
+**Search**
+
+- CorpusDock finds passages by their words, by their meaning, or both.
+- The question "after hours entry rules" finds "Night access requires a written permit".
+
+**Citations**
+
+- Every passage comes with its document and its page, section or lines.
+- CorpusDock verifies that a quoted passage still matches the original file.
+
+**AI assistants**
+
+- Assistants connect through MCP, the common protocol for giving an assistant new tools.
 
 ```mermaid
 flowchart LR
@@ -69,7 +82,7 @@ macOS may offer to install the command line developer tools the first time you u
 
 The commands are the same on the three systems.
 
-1. **Download CorpusDock.**
+1. **Download CorpusDock**
 
    ```bash
    git clone https://github.com/alp78/CorpusDock
@@ -83,14 +96,16 @@ The commands are the same on the three systems.
    mkdir documents
    ```
 
-3. **Prepare the library.** The first run downloads the model that splits text into sentences, about 560 MB. Repeat the second command whenever you add, change or remove a file.
+3. **Prepare the library**
+
+   The first run downloads the model that splits text into sentences, about 560 MB. Repeat the second command whenever you add, change or remove a file.
 
    ```bash
    uv run corpusdock init .
    uv run corpusdock sync ./documents
    ```
 
-4. **Search.**
+4. **Search**
 
    ```bash
    uv run corpusdock search "written permit"
@@ -131,9 +146,20 @@ Then ask your assistant a question and tell it to use `my-library`. The assistan
 
 ## Where your data goes
 
-- **Your files, the index and the models** stay on your computer. Your original files are never modified.
-- **Model downloads** are the only connections CorpusDock makes. They fetch public files and send no text from your documents.
-- **A connected assistant** receives the passages it asks for. If it runs in the cloud, those passages go to its provider.
+**Your files, the index and the models**
+
+- They stay on your computer.
+- Your original files are never modified.
+
+**Model downloads**
+
+- They are the only connections CorpusDock makes.
+- They fetch public files and send no text from your documents.
+
+**A connected assistant**
+
+- It receives the passages it asks for.
+- If it runs in the cloud, those passages go to its provider.
 
 ## Licence and author
 
@@ -149,31 +175,38 @@ The rest of this page documents every command, guarantee and measurement. The ex
 
 ## Project status
 
-CorpusDock registers, extracts, sentence-chunks, and locally indexes `.txt`, `.pdf`,
-`.epub`, `.mobi`, and `.docx` files into versioned local artifacts. Every search hit
-returns exact chunk text, stable evidence and chunk IDs, durable source locators, and
-extraction coverage. PDF ingestion is text-layer only; scanned pages are reported as
-unresolved and are never inferred from images. A versioned evaluator compares exact
-search with provider-neutral, local semantic retrieval while preserving the identical
-evidence and citation contract. A persistent local vector index now powers semantic
-search, and deterministic reciprocal-rank fusion combines lexical and semantic
-candidates without changing their evidence. An optional local structured-extraction
-stage can derive reviewable concept mentions, claims, stance, and relations from
-those exact evidence chunks. A derived relational concept graph resolves safe
-cross-evidence equivalents and returns exact citation-ready support for queried
-concepts. Derived analysis and graph projections never replace source evidence.
+CorpusDock registers, extracts, splits into sentences and indexes `.txt`, `.pdf`, `.epub`, `.mobi` and `.docx` files as versioned local artifacts.
 
-Format extraction does not invoke Calibre, LibreOffice, Pandoc, or another system
-converter. TXT, EPUB, DOCX, and unencrypted MOBI parsing is implemented in the
-CorpusDock package using Python's standard library; MOBI includes uncompressed,
-PalmDOC, and HUFF/CDIC decoding. PDF text-layer extraction uses the pinned `pypdf`
-package. DRM-protected MOBI files and unknown compression types fail explicitly.
+Every search hit returns:
+
+- the exact chunk text
+- stable evidence and chunk IDs
+- durable source locators
+- the extraction coverage
+
+**PDF files**
+
+- Ingestion reads the text layer only.
+- Scanned pages are reported as unresolved and are never inferred from images.
+
+**Search**
+
+- Exact lexical search uses the words of the query.
+- Semantic search uses a persistent local vector index.
+- Hybrid search combines both with deterministic reciprocal-rank fusion, without changing the evidence.
+- A versioned evaluator compares exact and semantic retrieval under the same evidence and citation contract.
+
+**Derived analysis, optional**
+
+- A local extraction stage derives reviewable concept mentions, claims, stance and relations from the exact evidence chunks.
+- A concept graph resolves safe equivalents across the evidence and returns citation-ready support for the concepts you query.
+- Derived analysis and graph projections never replace the source evidence.
+
+Format extraction does not invoke Calibre, LibreOffice, Pandoc, or another system converter. TXT, EPUB, DOCX, and unencrypted MOBI parsing is implemented in the CorpusDock package using Python's standard library; MOBI includes uncompressed, PalmDOC, and HUFF/CDIC decoding. PDF text-layer extraction uses the pinned `pypdf` package. DRM-protected MOBI files and unknown compression types fail explicitly.
 
 ## Install and ingest
 
-CorpusDock requires Python 3.11 or newer. The quick start below uses `uv` and activates
-the project environment so every subsequent `corpusdock` command resolves to this
-checkout:
+CorpusDock requires Python 3.11 or newer. The commands below use `uv` and activate the project environment so every subsequent `corpusdock` command resolves to this checkout:
 
 ```bash
 uv sync --extra local-models
@@ -185,39 +218,29 @@ corpusdock search "citation anchors" --json
 corpusdock eval ./judgments.json --json
 ```
 
-The default quality profile uses the local ONNX `sat-12l-sm` Segment Any Text model.
-The model and tokenizer are downloaded and cached on first use; document text is not
-sent with those downloads, and sentence inference runs locally. Once cached, force a
-network-isolated run with:
+The default quality profile uses the local ONNX `sat-12l-sm` Segment Any Text model. The model and tokenizer are downloaded and cached on first use; document text is not sent with those downloads, and sentence inference runs locally. Once cached, force a network-isolated run with:
 
 ```bash
 HF_HUB_OFFLINE=1 HF_HUB_DISABLE_TELEMETRY=1 corpusdock ingest ./documents
 ```
 
-Use `--sentence-processor rule` for the dependency-free local fallback. It preserves
-offsets but is less capable on multilingual or irregular text.
+Use `--sentence-processor rule` for the dependency-free local fallback. It preserves offsets but is less capable on multilingual or irregular text.
 
-On NVIDIA systems, switch the mutually exclusive sentence runtime extra and request
-CUDA explicitly. CorpusDock fails instead of silently falling back when the CUDA
-execution provider is unavailable:
+On NVIDIA systems, switch the mutually exclusive sentence runtime extra and request CUDA explicitly. CorpusDock fails instead of silently falling back when the CUDA execution provider is unavailable:
 
 ```bash
 uv sync --extra local-models-cuda
 corpusdock sync ./documents --sentence-device cuda
 ```
 
-On a Mac with Apple silicon, install the PyTorch sentence runtime and request the GPU
-as `mps`. ONNX Runtime reaches Apple GPUs only through CoreML, which does not support
-this model's input sizes, so CorpusDock loads the same model's PyTorch weights in half
-precision. As with CUDA, a missing GPU is an error and never a silent fallback:
+On a Mac with Apple silicon, install the PyTorch sentence runtime and request the GPU as `mps`. ONNX Runtime reaches Apple GPUs only through CoreML, which does not support this model's input sizes, so CorpusDock loads the same model's PyTorch weights in half precision. As with CUDA, a missing GPU is an error and never a silent fallback:
 
 ```bash
 uv sync --extra local-models-mps --extra semantic
 corpusdock sync ./documents --sentence-device mps
 ```
 
-The device is recorded with each chunk artifact but is not part of its identity, so
-chunks made on one device are reused on another.
+The device is recorded with each chunk artifact but is not part of its identity, so chunks made on one device are reused on another.
 
 ## Ingestion contract
 
@@ -227,63 +250,33 @@ corpusdock ingest ./documents --extract-only
 corpusdock ingest ./documents --register-only
 ```
 
-`ingest` is additive: it never removes an earlier source merely because a path is
-absent from a later command. For a long-running corpus, use an authoritative input
-mirror instead:
+`ingest` is additive: it never removes an earlier source merely because a path is absent from a later command. For a long-running corpus, use an authoritative input mirror instead:
 
 ```bash
 corpusdock sync ./documents
 corpusdock sync ./documents --configure-only
 ```
 
-`sync` recursively hashes the directory, makes the manifest match its current
-contents, processes only missing or stale extraction/chunk artifacts, and atomically
-refreshes the exact index. Identical bytes have one content-derived source ID, so a
-rename updates path provenance without extracting or chunking the book again. New or
-changed bytes enter the queue; removing the last copy of a source from the directory
-prunes its extraction, chunks, semantic vector cache, and derived analysis records.
-An empty configured directory intentionally produces an empty corpus.
-Application upgrades alone do not invalidate extraction or chunks: rebuilds are tied
-to their schema and algorithm revisions, source bytes, parser or sentence-processor
-dependencies, sentence model, and chunking settings.
+`sync` recursively hashes the directory, makes the manifest match its current contents, processes only missing or stale extraction/chunk artifacts, and atomically refreshes the exact index. Identical bytes have one content-derived source ID, so a rename updates path provenance without extracting or chunking the book again. New or changed bytes enter the queue; removing the last copy of a source from the directory prunes its extraction, chunks, semantic vector cache, and derived analysis records. An empty configured directory intentionally produces an empty corpus. Application upgrades alone do not invalidate extraction or chunks: rebuilds are tied to their schema and algorithm revisions, source bytes, parser or sentence-processor dependencies, sentence model, and chunking settings.
 
-The configuration is stored in ignored `.corpusdock/pipeline.json`. After either
-`sync` form configures an input, every `corpusdock analyze` resume scans that input
-before loading the local AI model:
+The configuration is stored in ignored `.corpusdock/pipeline.json`. After either `sync` form configures an input, every `corpusdock analyze` resume scans that input before loading the local AI model:
 
 ```bash
 corpusdock sync ./documents --configure-only
 corpusdock analyze --analysis-runtime vllm --device cuda --dtype bfloat16
 ```
 
-The manifest, each per-source extraction, each per-source chunk artifact, the exact
-index, and each analysis batch are durable atomic checkpoints. A hard interruption
-may retry only the currently uncommitted unit; it cannot create duplicate committed
-sources, chunks, evidence IDs, vectors, or analysis rows.
+The manifest, each per-source extraction, each per-source chunk artifact, the exact index, and each analysis batch are durable atomic checkpoints. A hard interruption may retry only the currently uncommitted unit; it cannot create duplicate committed sources, chunks, evidence IDs, vectors, or analysis rows.
 
-Full ingestion calculates a SHA-256 digest, assigns a content-derived `src-...` ID,
-extracts source-anchored text, and creates structure-bounded sentence chunks. Derived
-content lives in `.corpusdock/extracted/` and `.corpusdock/chunks/`; both are local and
-ignored by Git. The original file remains the source of truth. Re-registering
-identical bytes preserves one source ID and records each observed local path.
+Full ingestion calculates a SHA-256 digest, assigns a content-derived `src-...` ID, extracts source-anchored text, and creates structure-bounded sentence chunks. Derived content lives in `.corpusdock/extracted/` and `.corpusdock/chunks/`; both are local and ignored by Git. The original file remains the source of truth. Re-registering identical bytes preserves one source ID and records each observed local path.
 
-All parser and decoder code ships with CorpusDock. No external conversion executable
-is discovered or called at runtime, and ingestion never sends document content to a
-network service.
+All parser and decoder code ships with CorpusDock. No external conversion executable is discovered or called at runtime, and ingestion never sends document content to a network service.
 
-PDF extraction reads an existing text layer only. A PDF with pages that contain no
-embedded text remains `partial`; those pages are recorded as unresolved and cannot
-produce fabricated evidence or chunks. Use a separately prepared text-accessible PDF
-when scanned-page content is required.
+PDF extraction reads an existing text layer only. A PDF with pages that contain no embedded text remains `partial`; those pages are recorded as unresolved and cannot produce fabricated evidence or chunks. Use a separately prepared text-accessible PDF when scanned-page content is required.
 
-Use `corpusdock source <source-id>` to inspect a registered source as JSON. From a
-subdirectory, `ingest`, `sync`, `index`, `embed`, `analyze`, `graph`, `search`, `eval`,
-`verify`, `source`, and `doctor` discover the nearest initialized project; use
-`--project /path/to/project` to select one explicitly.
+Use `corpusdock source <source-id>` to inspect a registered source as JSON. From a subdirectory, `ingest`, `sync`, `index`, `embed`, `analyze`, `graph`, `search`, `eval`, `verify`, `source`, and `doctor` discover the nearest initialized project; use `--project /path/to/project` to select one explicitly.
 
-The search database lives at `.corpusdock/index.sqlite3` and is ignored by Git. It is
-an atomic, rebuildable SQLite FTS5 index over persisted chunks, not the canonical
-corpus. Re-run `corpusdock index` after ingestion. Search refuses stale indexes.
+The search database lives at `.corpusdock/index.sqlite3` and is ignored by Git. It is an atomic, rebuildable SQLite FTS5 index over persisted chunks, not the canonical corpus. Re-run `corpusdock index` after ingestion. Search refuses stale indexes.
 
 ```bash
 corpusdock search "data retention policy" --limit 10
@@ -291,14 +284,11 @@ corpusdock search '"quality assurance"' --json
 corpusdock verify ev-<sha256> --json
 ```
 
-Search is literal lexical retrieval: `--match all` is the default, with `any` and
-`phrase` alternatives. `verify` revalidates the artifact chain and hashes an available
-original file before returning `source-anchor-confirmed`.
+Search is literal lexical retrieval: `--match all` is the default, with `any` and `phrase` alternatives. `verify` revalidates the artifact chain and hashes an available original file before returning `source-anchor-confirmed`.
 
 ### Persistent local semantic and hybrid search
 
-Install the optional semantic runtime, build vectors from the exact index, and query
-them locally:
+Install the optional semantic runtime, build vectors from the exact index, and query them locally:
 
 ```bash
 uv pip install --torch-backend cpu -e '.[semantic]'
@@ -309,33 +299,13 @@ corpusdock search "how teams preserve operational knowledge" \
   --retrieval hybrid --device cpu --json
 ```
 
-`--allow-model-download` is needed only for the explicit first fetch of public model
-files. It never permits uploading document text. The resolved immutable revision is
-recorded in `.corpusdock/semantic.sqlite3`; later `embed` and semantic `search` runs
-are local-only by default and reuse `.corpusdock/models/`. Pass a compatible local
-model directory with `--embedding-model /path/to/model` to avoid a registry fetch
-entirely.
+`--allow-model-download` is needed only for the explicit first fetch of public model files. It never permits uploading document text. The resolved immutable revision is recorded in `.corpusdock/semantic.sqlite3`; later `embed` and semantic `search` runs are local-only by default and reuse `.corpusdock/models/`. Pass a compatible local model directory with `--embedding-model /path/to/model` to avoid a registry fetch entirely.
 
-The semantic database contains normalized float32 vectors and stable source, chunk,
-and evidence IDs, but no excerpts or source paths. Results are resolved from the exact
-index and therefore return the same exact excerpts, locators, citations, coverage,
-and evidence IDs as lexical search. Run `corpusdock verify <evidence-id>` for live
-source-byte verification. Re-run `corpusdock embed` after rebuilding an exact index
-whose content changed. The builder reuses vectors by stable evidence ID and embeds
-only new or changed chunks; removed evidence is omitted. Semantic search rejects a
-stale or checksum-invalid index until that atomic rebuild completes.
+The semantic database contains normalized float32 vectors and stable source, chunk, and evidence IDs, but no excerpts or source paths. Results are resolved from the exact index and therefore return the same exact excerpts, locators, citations, coverage, and evidence IDs as lexical search. Run `corpusdock verify <evidence-id>` for live source-byte verification. Re-run `corpusdock embed` after rebuilding an exact index whose content changed. The builder reuses vectors by stable evidence ID and embeds only new or changed chunks; removed evidence is omitted. Semantic search rejects a stale or checksum-invalid index until that atomic rebuild completes.
 
-Hybrid search requests up to 60 candidates from both SQLite FTS5 and the persistent
-semantic index, then applies equal-weight reciprocal-rank fusion with `k=60`.
-Agreement between the independent rankings is rewarded without trying to normalize
-incompatible BM25 and cosine scores. Ties use lexical rank, semantic rank, and stable
-evidence ID in that order, so the same indexes produce the same result order across
-platforms. The returned score is the fusion score; excerpts and citations still come
-unchanged from the exact index. Use `--match any` when a long natural-language query
-should contribute broad lexical candidates.
+Hybrid search requests up to 60 candidates from both SQLite FTS5 and the persistent semantic index, then applies equal-weight reciprocal-rank fusion with `k=60`. Agreement between the independent rankings is rewarded without trying to normalize incompatible BM25 and cosine scores. Ties use lexical rank, semantic rank, and stable evidence ID in that order, so the same indexes produce the same result order across platforms. The returned score is the fusion score; excerpts and citations still come unchanged from the exact index. Use `--match any` when a long natural-language query should contribute broad lexical candidates.
 
-On supported NVIDIA hardware, install the CUDA runtime and use the GPU for both the
-one-time corpus build and query inference:
+On supported NVIDIA hardware, install the CUDA runtime and use the GPU for both the one-time corpus build and query inference:
 
 ```bash
 uv pip install --torch-backend auto -e '.[semantic]'
@@ -348,10 +318,7 @@ On Apple silicon, the same commands take `--device mps`.
 
 ### Evidence-grounded local analysis
 
-CorpusDock can turn exact retrieval chunks into reviewable concept mentions, claims,
-stance, and relations without sending passages to a hosted model. The portable
-Transformers runtime works on CPU, CUDA, or Apple `mps`; the optional vLLM runtime
-provides the selected high-throughput NVIDIA path.
+CorpusDock can turn exact retrieval chunks into reviewable concept mentions, claims, stance, and relations without sending passages to a hosted model. The portable Transformers runtime works on CPU, CUDA, or Apple `mps`; the optional vLLM runtime provides the selected high-throughput NVIDIA path.
 
 Install vLLM and first run the public regression gate:
 
@@ -362,16 +329,9 @@ corpusdock analysis-eval benchmarks/analysis-v1/cases.json \
   --device cuda --dtype bfloat16 --json
 ```
 
-The measured default is `Qwen/Qwen3.5-4B` in BF16. CorpusDock resolves an immutable
-model revision, requires safetensors-only weights, rejects repositories containing
-Python or `auto_map` hooks, loads with `trust_remote_code=False`, disables thinking
-and stochastic sampling, and validates every candidate against exact local evidence.
-The first explicit download fetches public model files only. When downloads are not
-explicitly allowed, CorpusDock forces the registry offline and disables vLLM usage
-telemetry.
+The measured default is `Qwen/Qwen3.5-4B` in BF16. CorpusDock resolves an immutable model revision, requires safetensors-only weights, rejects repositories containing Python or `auto_map` hooks, loads with `trust_remote_code=False`, disables thinking and stochastic sampling, and validates every candidate against exact local evidence. The first explicit download fetches public model files only. When downloads are not explicitly allowed, CorpusDock forces the registry offline and disables vLLM usage telemetry.
 
-After the public gate passes, run a bounded pilot and then start full-corpus
-analysis:
+After the public gate passes, run a bounded pilot and then start full-corpus analysis:
 
 ```bash
 corpusdock analyze --analysis-runtime vllm --device cuda \
@@ -381,36 +341,11 @@ corpusdock analyze --analysis-runtime vllm --device cuda \
 corpusdock doctor --json
 ```
 
-The pilot and full-corpus scopes are distinct runs. Repeating either command resumes
-when its selection, prompt, and stable extractor configuration match. Stable evidence
-that remains in the corpus is reused even when books were added, removed, changed, or
-moved between resumes; only newly selected evidence is sent through the local model.
-Each completed batch is committed atomically. Change `--no-resume` to start a distinct
-run. `corpusdock doctor --json` reports the latest run's exact scope, status, and
-committed progress without exposing document content. vLLM defaults to a
-cache-safe maximum batch of 16. Larger GPUs can opt into 32, while smaller GPUs can
-reduce `--analysis-batch-size` or `--vllm-gpu-memory-utilization`. The selected RTX
-5080 public profile processed its nine requests in one 17.23-second batch while
-preserving a `1.0` valid and fully grounded response rate.
+The pilot and full-corpus scopes are distinct runs. Repeating either command resumes when its selection, prompt, and stable extractor configuration match. Stable evidence that remains in the corpus is reused even when books were added, removed, changed, or moved between resumes; only newly selected evidence is sent through the local model. Each completed batch is committed atomically. Change `--no-resume` to start a distinct run. `corpusdock doctor --json` reports the latest run's exact scope, status, and committed progress without exposing document content. vLLM defaults to a cache-safe maximum batch of 16. Larger GPUs can opt into 32, while smaller GPUs can reduce `--analysis-batch-size` or `--vllm-gpu-memory-utilization`. The selected RTX 5080 public profile processed its nine requests in one 17.23-second batch while preserving a `1.0` valid and fully grounded response rate.
 
-Analysis lives in ignored `.corpusdock/analysis.sqlite3`. It stores candidate labels,
-standalone propositions, typed relations, review state, evidence IDs, chunk-relative
-support offsets, and support hashes. The model cites local SaT evidence-unit IDs;
-deterministic code converts them to continuous exact spans. The database intentionally
-stores no source paths, excerpts, raw model output, or prompts. Claims preserve
-polarity, certainty, conditionality, attribution, and normative force so disagreement
-is retained rather than silently reconciled. Candidates are not accepted facts until
-reviewed.
+Analysis lives in ignored `.corpusdock/analysis.sqlite3`. It stores candidate labels, standalone propositions, typed relations, review state, evidence IDs, chunk-relative support offsets, and support hashes. The model cites local SaT evidence-unit IDs; deterministic code converts them to continuous exact spans. The database intentionally stores no source paths, excerpts, raw model output, or prompts. Claims preserve polarity, certainty, conditionality, attribution, and normative force so disagreement is retained rather than silently reconciled. Candidates are not accepted facts until reviewed.
 
-For the portable fallback, install `.[analysis]` and omit
-`--analysis-runtime vllm`. On Apple silicon, pass `--device mps --dtype bfloat16`; it
-is far slower than vLLM on CUDA, so time a small `--limit` pilot before a whole corpus.
-Transformers also supports the optional
-`.[analysis,analysis-cuda]` bitsandbytes bakeoff path. Neither dynamic vLLM FP8 nor a
-larger 9B NF4 model beat the selected BF16 profile on the versioned quality gate, so
-faster or larger configurations are not selected at the expense of fidelity. See the
-[analysis benchmark and model decision](benchmarks/analysis-v1/README.md) for exact
-revisions, gates, measurements, limitations, and reproduction commands.
+For the portable fallback, install `.[analysis]` and omit `--analysis-runtime vllm`. On Apple silicon, pass `--device mps --dtype bfloat16`; it is far slower than vLLM on CUDA, so time a small `--limit` pilot before a whole corpus. Transformers also supports the optional `.[analysis,analysis-cuda]` bitsandbytes bakeoff path. Neither dynamic vLLM FP8 nor a larger 9B NF4 model beat the selected BF16 profile on the versioned quality gate, so faster or larger configurations are not selected at the expense of fidelity. See the [analysis benchmark and model decision](benchmarks/analysis-v1/README.md) for exact revisions, gates, measurements, limitations, and reproduction commands.
 
 ### Evidence-linked concept graph
 
@@ -422,36 +357,17 @@ corpusdock graph status
 corpusdock graph query "failure prevention" --limit 5 --json
 ```
 
-By default, `graph build` selects the completed run with the widest evidence coverage,
-then the newest completion time. Use `--run run-<sha256>` to project a specific
-completed run. The build is deterministic, checksummed, fully validated in a temporary
-SQLite database, and atomically replaces the previous graph only after both the exact
-index and selected analysis projection are confirmed unchanged.
+By default, `graph build` selects the completed run with the widest evidence coverage, then the newest completion time. Use `--run run-<sha256>` to project a specific completed run. The build is deterministic, checksummed, fully validated in a temporary SQLite database, and atomically replaces the previous graph only after both the exact index and selected analysis projection are confirmed unchanged.
 
-The first resolution policy is deliberately conservative. It groups concept mentions
-only when both their labels and model-assigned types match after Unicode, case,
-whitespace, dash, quote, and edge-punctuation normalization. Thus capitalization
-variants can share a stable `gcon-...` node, while homonyms and incompatible types stay
-separate. Broader semantic synonyms are not silently merged; they require a later
-scored alias proposal and review step. Rejected candidates are excluded, while
-unreviewed, accepted, and needs-review candidates retain their state.
+The first resolution policy is deliberately conservative. It groups concept mentions only when both their labels and model-assigned types match after Unicode, case, whitespace, dash, quote, and edge-punctuation normalization. Thus capitalization variants can share a stable `gcon-...` node, while homonyms and incompatible types stay separate. Broader semantic synonyms are not silently merged; they require a later scored alias proposal and review step. Rejected candidates are excluded, while unreviewed, accepted, and needs-review candidates retain their state.
 
-Graph queries search canonical labels and observed surface forms. Each result reports
-source and mention counts, linked claims, stance-preserving relation neighbors, and
-source-diverse support spans resolved at query time through the authoritative exact
-index. The JSON response includes the original citation locator and exact supporting
-text, so an agent can verify the evidence instead of treating a graph edge as fact.
+Graph queries search canonical labels and observed surface forms. Each result reports source and mention counts, linked claims, stance-preserving relation neighbors, and source-diverse support spans resolved at query time through the authoritative exact index. The JSON response includes the original citation locator and exact supporting text, so an agent can verify the evidence instead of treating a graph edge as fact.
 
-The projection lives in ignored `.corpusdock/graph.sqlite3`. It does not copy original
-source paths or the exact index's excerpt records; those are resolved from the current
-exact index only when queried. A corpus change, selected-run change, candidate review,
-or checksum mismatch makes the graph stale or invalid and requires a rebuild.
+The projection lives in ignored `.corpusdock/graph.sqlite3`. It does not copy original source paths or the exact index's excerpt records; those are resolved from the current exact index only when queried. A corpus change, selected-run change, candidate review, or checksum mismatch makes the graph stale or invalid and requires a rebuild.
 
 ## Serve a corpus to an MCP client
 
-`corpusdock mcp` offers one corpus over standard input and output. A command-line
-search by meaning loads the embedding model on every call; the server loads it once, on
-the first query that needs it, and a session that never searches never loads it.
+`corpusdock mcp` offers one corpus over standard input and output. A command-line search by meaning loads the embedding model on every call; the server loads it once, on the first query that needs it, and a session that never searches never loads it.
 
 ```bash
 uv sync --extra local-models-mps --extra semantic --extra mcp   # on a Mac
@@ -460,30 +376,35 @@ claude mcp add my-library --scope user -- \
   --project /path/to/corpus-project --model-cache /path/to/models --device mps
 ```
 
-| Tool | Answers |
-|---|---|
-| `search` | Ranked passages with book, page or section, and exact text; semantic by default, hybrid or lexical on request |
-| `read` | One passage with up to three neighbours on each side, in document order |
-| `sources` | The documents in the corpus and how many passages each has |
-| `verify` | Whether a passage still matches the original file on disk |
-| `concepts` | Concepts and their supporting passages; offered only when a graph was built |
+**`search`**
 
-Every tool is read-only: `sync`, `embed`, and `graph build` stay with the CLI, and a
-running server takes up a rebuilt index at its next query. When the semantic index is
-missing or stale, a search falls back to words alone and says so in its answer.
-Passages are sent to the connected client, so a client backed by a hosted model sends
-what it reads to that provider.
+- Returns ranked passages with their book, page or section, and exact text
+- Is semantic by default, hybrid or lexical on request
+
+**`read`**
+
+- Returns one passage with up to three neighbours on each side, in document order
+
+**`sources`**
+
+- Lists the documents in the corpus and the number of passages in each
+
+**`verify`**
+
+- Checks whether a passage still matches the original file on disk
+
+**`concepts`**
+
+- Returns concepts and their supporting passages
+- Is offered only when a graph was built
+
+Every tool is read-only: `sync`, `embed`, and `graph build` stay with the CLI, and a running server takes up a rebuilt index at its next query. When the semantic index is missing or stale, a search falls back to words alone and says so in its answer. Passages are sent to the connected client, so a client backed by a hosted model sends what it reads to that provider.
 
 ## Retrieval evaluation
 
-`corpusdock eval` measures a local index against a versioned JSON relevance dataset.
-It reports micro-averaged source Recall@k, query-averaged MRR@k, locator accuracy,
-live source-verification rate, search-only latency, SQLite index size, and process
-peak RSS where the operating system exposes it. Reports contain queries and stable
-source/evidence IDs, but never retrieved excerpts, citations, or source paths.
+`corpusdock eval` measures a local index against a versioned JSON relevance dataset. It reports micro-averaged source Recall@k, query-averaged MRR@k, locator accuracy, live source-verification rate, search-only latency, SQLite index size, and process peak RSS where the operating system exposes it. Reports contain queries and stable source/evidence IDs, but never retrieved excerpts, citations, or source paths.
 
-The project-authored generic v1 benchmark deliberately includes a paraphrase that
-exact lexical search cannot retrieve. Run the reproducible baseline with:
+The project-authored generic v1 benchmark deliberately includes a paraphrase that exact lexical search cannot retrieve. Run the reproducible baseline with:
 
 ```bash
 benchmark_project="$(mktemp -d)"
@@ -495,19 +416,11 @@ corpusdock eval benchmarks/retrieval-v1/judgments.json \
   --project "$benchmark_project" --json
 ```
 
-The evaluator rejects datasets whose judged source IDs are absent from the selected
-index. Live evidence verification is enabled by default; `--no-verify` measures only
-retrieval and locator judgments. See the
-[benchmark contract](benchmarks/retrieval-v1/README.md) for the schema and expected
-lexical baseline.
+The evaluator rejects datasets whose judged source IDs are absent from the selected index. Live evidence verification is enabled by default; `--no-verify` measures only retrieval and locator judgments. See the [benchmark contract](benchmarks/retrieval-v1/README.md) for the schema and expected lexical baseline.
 
 ### Local semantic evaluation
 
-The v2 benchmark adds generic English paraphrases, same-language multilingual
-queries, cross-lingual queries, and overlapping distractors. CorpusDock's measured
-quality-first default is `Qwen/Qwen3-Embedding-0.6B` at its full 1024 dimensions.
-The semantic adapter is optional, refuses repository Python, resolves an immutable
-model revision, and is local-only unless a model download is explicitly permitted.
+The v2 benchmark adds generic English paraphrases, same-language multilingual queries, cross-lingual queries, and overlapping distractors. CorpusDock's measured quality-first default is `Qwen/Qwen3-Embedding-0.6B` at its full 1024 dimensions. The semantic adapter is optional, refuses repository Python, resolves an immutable model revision, and is local-only unless a model download is explicitly permitted.
 
 Install a CPU-only semantic runtime and run the first evaluation:
 
@@ -523,12 +436,9 @@ corpusdock eval benchmarks/retrieval-v2/judgments.json \
   --allow-model-download --device cpu --no-verify --json
 ```
 
-Only public model files are fetched. CorpusDock does not upload document text; after
-the model is cached, omit `--allow-model-download` for a network-free run. A local
-model directory can be passed with `--embedding-model /path/to/model`.
+Only public model files are fetched. CorpusDock does not upload document text; after the model is cached, omit `--allow-model-download` for a network-free run. A local model directory can be passed with `--embedding-model /path/to/model`.
 
-On supported NVIDIA hardware, install an automatically selected PyTorch CUDA wheel
-and switch inference to the GPU:
+On supported NVIDIA hardware, install an automatically selected PyTorch CUDA wheel and switch inference to the GPU:
 
 ```bash
 uv pip install --torch-backend auto -e '.[semantic]'
@@ -537,11 +447,7 @@ corpusdock eval benchmarks/retrieval-v2/judgments.json \
   --device cuda --no-verify --json
 ```
 
-Semantic evaluation deliberately builds an ephemeral in-memory matrix so candidate
-models and dimensions can be compared without replacing the persistent index.
-Production semantic search uses `corpusdock embed` followed by a search with
-`--retrieval semantic` or `--retrieval hybrid`. After building the persistent index,
-evaluate the deployed fused path with:
+Semantic evaluation deliberately builds an ephemeral in-memory matrix so candidate models and dimensions can be compared without replacing the persistent index. Production semantic search uses `corpusdock embed` followed by a search with `--retrieval semantic` or `--retrieval hybrid`. After building the persistent index, evaluate the deployed fused path with:
 
 ```bash
 corpusdock eval benchmarks/retrieval-v2/judgments.json \
@@ -549,10 +455,7 @@ corpusdock eval benchmarks/retrieval-v2/judgments.json \
   --device cuda --no-verify --json
 ```
 
-See the
-[multilingual benchmark and model decision](benchmarks/retrieval-v2/README.md) for
-exact revisions, CPU/RAM/VRAM measurements, hybrid quality gates, rejected reranker
-experiment, limitations, and the reproducible lexical control.
+See the [multilingual benchmark and model decision](benchmarks/retrieval-v2/README.md) for exact revisions, CPU/RAM/VRAM measurements, hybrid quality gates, rejected reranker experiment, limitations, and the reproducible lexical control.
 
 ## Principles
 
