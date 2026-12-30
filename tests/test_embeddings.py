@@ -186,6 +186,22 @@ def test_semantic_backend_rejects_invalid_vectors_and_stale_snapshots(
     build_search_index(project_root, now=lambda: "2026-08-11T12:01:00Z")
     with pytest.raises(RetrievalError, match="snapshot"):
         backend.search("leaf mulch")
+    # A source it has never seen may be in the newer index: it cannot say it is not.
+    with pytest.raises(RetrievalError) as unknown_source:
+        backend.search("leaf mulch", source_id="src-" + "0" * 64)
+    assert unknown_source.value.code == "index_snapshot_stale"
+
+
+def test_semantic_backend_names_a_source_that_is_not_indexed(tmp_path: Path) -> None:
+    project_root = tmp_path / "project"
+    _build_benchmark(project_root)
+    backend = InMemorySemanticSearchBackend(
+        SQLiteSearchBackend(project_root), _FixtureEmbeddingProvider()
+    )
+
+    with pytest.raises(RetrievalError) as unknown_source:
+        backend.search("leaf mulch", source_id="src-" + "0" * 64)
+    assert unknown_source.value.code == "source_not_indexed"
 
 
 def test_model_download_allowlist_prefers_safe_weights_and_excludes_code() -> None:

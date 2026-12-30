@@ -19,7 +19,11 @@ from corpusdock.evaluation import evaluate_retrieval, load_evaluation_dataset
 from corpusdock.extraction import extract_source, write_extraction_artifact
 from corpusdock.hybrid import HybridSearchBackend
 from corpusdock.manifest import ManifestStore
-from corpusdock.retrieval import SQLiteSearchBackend, build_search_index
+from corpusdock.retrieval import (
+    RetrievalError,
+    SQLiteSearchBackend,
+    build_search_index,
+)
 from corpusdock.semantic_index import (
     PersistentSemanticSearchBackend,
     SemanticIndexError,
@@ -286,6 +290,42 @@ def test_semantic_index_rejects_model_mismatch_staleness_and_corruption(
 
     with pytest.raises(SemanticIndexError, match="checksum"):
         read_semantic_index_descriptor(project_root)
+
+
+def test_semantic_backend_held_across_a_rebuild_does_not_deny_a_new_source(
+    tmp_path: Path,
+) -> None:
+    project_root = tmp_path / "project"
+    _build_benchmark(project_root)
+    build_semantic_index(project_root, _FixtureEmbeddingProvider())
+    backend = PersistentSemanticSearchBackend(
+        SQLiteSearchBackend(project_root), _FixtureEmbeddingProvider()
+    )
+    with pytest.raises(RetrievalError) as unknown_source:
+        backend.search("leaf mulch", source_id="src-" + "0" * 64)
+    assert unknown_source.value.code == "source_not_indexed"
+
+    additional = tmp_path / "additional.txt"
+    additional.write_text(
+        "Additional workshop\nThe additional workshop calibrates its tools locally.\n",
+        encoding="utf-8",
+    )
+    registration = ManifestStore(project_root).register((additional,))[0]
+    _process_registration(project_root, registration)
+    build_search_index(project_root, now=lambda: "2026-08-11T12:01:00Z")
+    build_semantic_index(project_root, _FixtureEmbeddingProvider())
+
+    # The backend was loaded before the source existed, so its list cannot rule it out.
+    with pytest.raises(RetrievalError) as added_source:
+        backend.search("leaf mulch", source_id=registration.source.source_id)
+    assert added_source.value.code == "index_snapshot_stale"
+    current = PersistentSemanticSearchBackend(
+        SQLiteSearchBackend(project_root), _FixtureEmbeddingProvider()
+    )
+    found = current.search("leaf mulch", source_id=registration.source.source_id)
+    assert {result.locator.source_id for result in found.results} == {
+        registration.source.source_id
+    }
 
 
 def test_semantic_cli_builds_searches_and_reports_index_health(

@@ -399,12 +399,13 @@ class InMemorySemanticSearchBackend:
             raise RetrievalError(
                 "match_mode_invalid", f"Unknown search match mode '{match_mode}'."
             )
+        # A snapshot taken before a rebuild cannot say which sources exist now.
+        self._exact_backend.assert_snapshot_current(self._snapshot)
         if source_id is not None and source_id not in self._source_ids:
             raise RetrievalError(
                 "source_not_indexed", f"No indexed source has ID '{source_id}'."
             )
 
-        self._exact_backend.assert_snapshot_current(self._snapshot)
         raw_query = self._provider.embed_queries((query,))
         query_matrix = _normalized_matrix(
             raw_query,

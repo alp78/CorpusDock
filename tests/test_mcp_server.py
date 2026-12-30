@@ -218,6 +218,33 @@ def test_running_reader_follows_a_rebuilt_corpus_without_reloading_the_model(
 
 
 @pytest.mark.parametrize("retrieval", ["semantic", "hybrid"])
+def test_running_reader_searches_inside_a_book_added_under_it(
+    corpus: tuple[Path, Path], retrieval: str
+) -> None:
+    project_root, folder = corpus
+    build_semantic_index(project_root, _KeywordProvider(), now=lambda: TIMESTAMP)
+    loads: list[str] = []
+    reader = _reader(project_root, loads)
+    # The reader now holds the vectors of the corpus as it was.
+    reader.search("telescope", retrieval=retrieval)
+
+    _add_document(
+        project_root, folder, "garden.txt", "The garden is mulched in autumn."
+    )
+    build_search_index(project_root)
+    build_semantic_index(project_root, _KeywordProvider())
+    garden = next(
+        line.split()[0]
+        for line in reader.sources().splitlines()
+        if "  garden " in line
+    )
+
+    # Its first search since then names the new book, which those vectors lack.
+    assert "mulched" in reader.search("garden", source=garden, retrieval=retrieval)
+    assert len(loads) == 1
+
+
+@pytest.mark.parametrize("retrieval", ["semantic", "hybrid"])
 def test_search_says_when_it_used_words_only(
     corpus: tuple[Path, Path], retrieval: str
 ) -> None:
