@@ -2,16 +2,20 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
+import json
 from pathlib import Path
 
 import pytest
 
+from corpusdock.analysis_contracts import parse_and_validate_analysis
+from corpusdock.analysis_store import AnalysisStore
 from corpusdock.chunking import (
     RuleSentenceProcessor,
     chunk_extraction_artifact,
     write_chunk_artifact,
 )
 from corpusdock.cli import build_parser
+from corpusdock.concept_graph import build_concept_graph
 from corpusdock.embeddings import EmbeddingError, EmbeddingModelInfo
 from corpusdock.extraction import extract_source, write_extraction_artifact
 from corpusdock.manifest import ManifestStore
@@ -119,6 +123,59 @@ def _reader(project_root: Path, loads: list[str] | None = None) -> CorpusReader:
 
 def _first_id(text: str) -> str:
     return text.split("[", 1)[1].split("]", 1)[0]
+
+
+def _build_concept_graph(project_root: Path) -> int:
+    """Analyse each passage as naming one concept. Return how many name the crane."""
+
+    store = AnalysisStore(project_root)
+    run = store.begin_run(
+        {
+            "provider": "fixture_local",
+            "runtime": "fixture-runtime",
+            "runtime_version": "1",
+            "model_id": "project-authored-fixture",
+            "model_revision": "fixture-v1",
+            "model_fingerprint": "sha256:" + "e" * 64,
+            "device": "cpu",
+            "remote_code_trusted": False,
+        },
+        prompt_version="analysis-extraction-v1",
+        prompt_sha256="f" * 64,
+        scope={
+            "source_ids": [],
+            "limit": None,
+            "selected_evidence": len(store.snapshot.evidence),
+        },
+        now=lambda: TIMESTAMP,
+    )
+    analyses = []
+    for evidence in store.snapshot.evidence:
+        label = "crane" if "crane" in evidence.excerpt else "telescope"
+        payload = {
+            "schema_version": 3,
+            "concepts": [
+                {
+                    "local_id": "c1",
+                    "label": label,
+                    "description": f"The {label} the passage is about.",
+                    "concept_type": "equipment",
+                    "confidence": 0.9,
+                    "support": {"unit_ids": ["u1"]},
+                }
+            ],
+            "claims": [],
+            "relations": [],
+        }
+        analyses.append(
+            parse_and_validate_analysis(
+                json.dumps(payload), evidence, run_id=run.run_id
+            )
+        )
+    store.write_batch(run.run_id, analyses)
+    store.finish_run(run.run_id, now=lambda: TIMESTAMP)
+    build_concept_graph(project_root, now=lambda: TIMESTAMP)
+    return sum("crane" in evidence.excerpt for evidence in store.snapshot.evidence)
 
 
 def test_model_loads_once_and_only_when_a_query_needs_it(
@@ -281,6 +338,33 @@ def test_server_lists_what_the_corpus_can_do(corpus: tuple[Path, Path]) -> None:
     refused = _call(server, "search", {"query": "crane", "limit": 50})
     assert refused.is_error
     assert "between 1 and 20" in refused.content[0].text
+
+
+def test_concepts_are_found_with_their_counts_and_passages(
+    corpus: tuple[Path, Path],
+) -> None:
+    project_root, _ = corpus
+    crane_passages = _build_concept_graph(project_root)
+    reader = _reader(project_root)
+
+    headline, *support = reader.concepts("crane").splitlines()
+    assert headline == f"crane (equipment), {crane_passages} mentions in 1 sources"
+    # Each supporting passage is given by the short ID that `read` takes.
+    assert support and all(" harbor, " in line for line in support)
+    assert "Harbor note" in reader.read(support[0].split()[0], before=0, after=0)
+    assert reader.concepts("gantry") == "No concept matches."
+    with pytest.raises(CorpusQueryError, match="between 1 and 20"):
+        reader.concepts("crane", limit=50)
+
+    # A corpus with a graph offers the tool, and the tool answers.
+    server = build_server(reader, name="fixture")
+    names, _ = asyncio.run(_describe(server))
+    assert names == {"search", "read", "sources", "verify", "concepts"}
+    result = _call(server, "concepts", {"query": "telescope"})
+    assert not result.is_error
+    assert result.content[0].text.startswith(
+        "telescope (equipment), 1 mentions in 1 sources"
+    )
 
 
 def test_server_starts_without_an_index_and_says_why(tmp_path: Path) -> None:

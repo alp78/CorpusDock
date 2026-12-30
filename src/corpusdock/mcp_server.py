@@ -174,7 +174,7 @@ class CorpusReader:
             )
             blocks.append(
                 f"{concept.canonical_label} ({concept.canonical_type}), "
-                f"{concept.mention_count} mentions in {concept.source_count} sources"
+                f"{concept.mentions} mentions in {concept.sources} sources"
                 f"\n{support}"
             )
         return "\n\n".join(blocks) or "No concept matches."
