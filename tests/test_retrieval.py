@@ -199,6 +199,52 @@ def test_all_any_and_phrase_matching_are_literal_and_predictable(
     assert len(backend.search('"alpha beta"', match_mode="all").results) == 1
 
 
+@pytest.mark.parametrize("match_mode", ["all", "any", "phrase"])
+@pytest.mark.parametrize(
+    "query",
+    ["different", "specific", "efficient", "office", "first", "di\ufb00erent"],
+)
+def test_words_set_with_joined_letters_are_found_by_their_plain_spelling(
+    tmp_path: Path, query: str, match_mode: str
+) -> None:
+    project_root = tmp_path / "corpus"
+    # Some PDF fonts store ff, fi and ffi as one character, and some extractions
+    # also leave a space before it.
+    text = (
+        "A di\ufb00erent and speci \ufb01c plan is e\ufb03cient "
+        "in the \ufb01rst o\ufb03ce."
+    )
+    _, _, chunk = _add_derived_source(
+        project_root, tmp_path / "documents", source_format="pdf", text=text
+    )
+    build_search_index(project_root)
+    backend = SQLiteSearchBackend(project_root)
+
+    results = backend.search(query, match_mode=match_mode).results  # type: ignore[arg-type]
+
+    assert [result.chunk_id for result in results] == [chunk.chunk_id]
+    assert results[0].excerpt == text
+    assert backend.verify(results[0].evidence_id).evidence.excerpt == text
+
+
+def test_writing_joined_letters_out_leaves_phrases_and_other_signs_alone(
+    tmp_path: Path,
+) -> None:
+    project_root = tmp_path / "corpus"
+    _add_derived_source(
+        project_root,
+        tmp_path / "documents",
+        source_format="pdf",
+        text="In the \ufb01rst year Acme\u2122 set a speci \ufb01c goal.",
+    )
+    build_search_index(project_root)
+    backend = SQLiteSearchBackend(project_root)
+
+    assert len(backend.search("the first year", match_mode="phrase").results) == 1
+    assert len(backend.search("Acme", match_mode="all").results) == 1
+    assert backend.search("goal specific", match_mode="phrase").results == ()
+
+
 def test_corpus_snapshot_preserves_exact_evidence_for_derived_retrievers(
     tmp_path: Path,
 ) -> None:

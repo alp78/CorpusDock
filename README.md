@@ -284,7 +284,7 @@ corpusdock search '"quality assurance"' --json
 corpusdock verify ev-<sha256> --json
 ```
 
-Search is literal lexical retrieval: `--match all` is the default, with `any` and `phrase` alternatives. `verify` revalidates the artifact chain and hashes an available original file before returning `source-anchor-confirmed`.
+Search is literal lexical retrieval: `--match all` is the default, with `any` and `phrase` alternatives. Joined letters that PDF fonts store as one character, such as ﬁ and ﬀ, are indexed as their plain letters, so `specific` also finds "speciﬁc". Excerpts keep the characters of the source. An index built by an earlier version gains this when `corpusdock index` is run again. `verify` revalidates the artifact chain and hashes an available original file before returning `source-anchor-confirmed`.
 
 ### Persistent local semantic and hybrid search
 

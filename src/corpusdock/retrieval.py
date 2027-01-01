@@ -45,6 +45,20 @@ MAX_SEARCH_LIMIT = 100
 
 MatchMode = Literal["all", "any", "phrase"]
 
+# Many PDF fonts carry these letter pairs as one character, which the word index would
+# otherwise take for a letter of its own: "di\ufb00erent" is not "different" to it.
+_LIGATURE_LETTERS = {
+    "\ufb00": "ff",
+    "\ufb01": "fi",
+    "\ufb02": "fl",
+    "\ufb03": "ffi",
+    "\ufb04": "ffl",
+    "\ufb05": "st",
+    "\ufb06": "st",
+}
+_LIGATURE = re.compile("[\ufb00-\ufb06]")
+_SPLIT_AT_LIGATURE = re.compile(r"([^\W\d_]+) ([\ufb00-\ufb06][^\W\d_]*)")
+
 
 class RetrievalError(Exception):
     """A local indexing, retrieval, or evidence-verification failure."""
@@ -609,8 +623,8 @@ def _create_schema(connection: sqlite3.Connection) -> None:
 
         CREATE VIRTUAL TABLE chunk_fts USING fts5(
             text,
-            content='chunks',
-            content_rowid='rowid',
+            rejoined,
+            content='',
             tokenize='unicode61 remove_diacritics 2'
         );
 
@@ -738,7 +752,17 @@ def _write_index(
                     prepared.chunk_state.sha256,
                 ),
             )
-        connection.execute("INSERT INTO chunk_fts(chunk_fts) VALUES ('rebuild')")
+        # The index holds words only. Excerpts and offsets come from `chunks`, where the
+        # text stays as it was extracted.
+        connection.executemany(
+            "INSERT INTO chunk_fts(rowid, text, rejoined) VALUES (?, ?, ?)",
+            (
+                (rowid, _spell_out_ligatures(text), _rejoined_words(text))
+                for rowid, text in connection.execute(
+                    "SELECT rowid, text FROM chunks ORDER BY rowid"
+                ).fetchall()
+            ),
+        )
 
 
 def _prepare_source(project_root: Path, source: SourceRecord) -> _PreparedSource:
@@ -1211,6 +1235,28 @@ def _index_content_fingerprint(
     return f"sha256:{digest.hexdigest()}"
 
 
+def _spell_out_ligatures(text: str) -> str:
+    """Write a ligature such as U+FB01 as its letters, so that its word can be found.
+
+    Only these seven: full compatibility normalization would also glue signs such as
+    a trade mark to the word before them.
+    """
+
+    return _LIGATURE.sub(lambda match: _LIGATURE_LETTERS[match[0]], text)
+
+
+def _rejoined_words(text: str) -> str:
+    """Return the words that a PDF may have split by a space before a ligature.
+
+    Whether the space is a fault or separates two words cannot be told from the text,
+    so both readings are indexed. A pair of words run together is never searched for.
+    """
+
+    return _spell_out_ligatures(
+        " ".join(start + rest for start, rest in _SPLIT_AT_LIGATURE.findall(text))
+    )
+
+
 def _compile_fts_query(query: str, match_mode: MatchMode) -> str:
     if match_mode not in {"all", "any", "phrase"}:
         raise RetrievalError(
@@ -1218,7 +1264,7 @@ def _compile_fts_query(query: str, match_mode: MatchMode) -> str:
         )
     if not isinstance(query, str) or not query.strip():
         raise RetrievalError("query_empty", "Search query cannot be empty.")
-    cleaned = query.strip()
+    cleaned = _spell_out_ligatures(query.strip())
     if match_mode == "phrase":
         if cleaned.startswith('"') and cleaned.endswith('"') and len(cleaned) >= 2:
             cleaned = cleaned[1:-1]
