@@ -10,7 +10,7 @@ Everything here is read-only. Building, syncing, and embedding stay with the CLI
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 import os
 from pathlib import Path
 from threading import Lock
@@ -24,7 +24,17 @@ from corpusdock.concept_graph import (
 )
 from corpusdock.contracts import EvidenceResult
 from corpusdock.embeddings import EmbeddingError, EmbeddingProvider
-from corpusdock.hybrid import HybridSearchBackend
+from corpusdock.hybrid import (
+    DEFAULT_LEXICAL_WEIGHT,
+    DEFAULT_SEMANTIC_WEIGHT,
+    HybridSearchBackend,
+    fuse_rankings,
+)
+from corpusdock.reranking import (
+    DEFAULT_RERANK_CANDIDATES,
+    RerankProvider,
+    rerank,
+)
 from corpusdock.retrieval import (
     RetrievalError,
     SearchBackend,
@@ -41,9 +51,10 @@ from corpusdock.semantic_index import (
 
 Retrieval = Literal["semantic", "hybrid", "lexical"]
 ProviderFactory = Callable[[SemanticIndexDescriptor], EmbeddingProvider]
+RerankerFactory = Callable[[], RerankProvider]
 
 # An agent asks in sentences. Measured on long technical documents, meaning alone put
-# the right section first for twice as many plain questions as the fused ranking did,
+# the right section first for twice as many plain questions as an equal-weight fusion did,
 # and the two were level on queries made of technical terms. Fusion still finds the odd
 # identifier that meaning misses, so the tool names it for that case.
 DEFAULT_RETRIEVAL: Retrieval = "semantic"
@@ -51,6 +62,9 @@ DEFAULT_RESULTS = 6
 MAX_RESULTS = 20
 # A window is for reading around a hit, not for paging through a whole book.
 MAX_NEIGHBOURS = 3
+MAX_PHRASINGS = 8
+# How far down each phrasing's own ranking goes before the rankings are merged.
+PHRASING_DEPTH = 100
 # Sixty-four hex characters per hit cost an agent more context than they carry.
 # Twelve stay unique in any corpus this index can hold, and a clash is reported.
 SHORT_ID_DIGITS = 12
@@ -70,10 +84,17 @@ class CorpusQueryError(Exception):
 class CorpusReader:
     """Read-only corpus access that outlives index rebuilds and loads models lazily."""
 
-    def __init__(self, project_root: Path | str, provider_for: ProviderFactory) -> None:
+    def __init__(
+        self,
+        project_root: Path | str,
+        provider_for: ProviderFactory,
+        reranker_for: RerankerFactory | None = None,
+    ) -> None:
         self.project_root = Path(project_root).expanduser().resolve()
         self._exact = SQLiteSearchBackend(self.project_root)
         self._provider_for = provider_for
+        self._reranker_for = reranker_for
+        self._reranker: RerankProvider | None = None
         self._provider: EmbeddingProvider | None = None
         self._provider_model: tuple[str, str, int] | None = None
         self._semantic: PersistentSemanticSearchBackend | None = None
@@ -112,21 +133,90 @@ class CorpusReader:
         limit: int = DEFAULT_RESULTS,
         source: str | None = None,
         retrieval: Retrieval = DEFAULT_RETRIEVAL,
+        phrasings: Sequence[str] = (),
     ) -> str:
         if not 1 <= limit <= MAX_RESULTS:
             raise CorpusQueryError(f"limit must be between 1 and {MAX_RESULTS}.")
+        results, note = self.find(
+            query, limit=limit, source=source, retrieval=retrieval, phrasings=phrasings
+        )
+        if not results:
+            return f"{note}No passage matches."
+        return note + "\n\n".join(_passage(item) for item in results)
+
+    def find(
+        self,
+        query: str,
+        *,
+        limit: int,
+        source: str | None = None,
+        retrieval: Retrieval = DEFAULT_RETRIEVAL,
+        phrasings: Sequence[str] = (),
+        reranked: bool = True,
+    ) -> tuple[tuple[EvidenceResult, ...], str]:
+        """Return the best passages, and a note when the ranking is not the one asked for.
+
+        Other phrasings of the question widen the candidates; the question itself decides
+        their final order when a reranker is there to read them.
+        """
+
+        if len(phrasings) > MAX_PHRASINGS:
+            raise CorpusQueryError(f"Give at most {MAX_PHRASINGS} other phrasings.")
         source_id = self._resolve_source(source) if source else None
+        questions = list(dict.fromkeys([query, *(p for p in phrasings if p.strip())]))
+        reads = reranked and self._reranker_for is not None
+        depth = max(limit, DEFAULT_RERANK_CANDIDATES) if reads else limit
         note = ""
         try:
-            response = self._search(query, limit, source_id, retrieval)
+            results = self._merged(questions, depth, source_id, retrieval)
         except (SemanticIndexError, EmbeddingError) as error:
             # Words alone still answer most questions, but an agent has to know that
             # the ranking it got is not the one it asked for.
             note = f"Searched by words only: {error}\n\n"
-            response = self._search(query, limit, source_id, "lexical")
-        if not response.results:
-            return f"{note}No passage matches."
-        return note + "\n\n".join(_passage(item) for item in response.results)
+            results = self._merged(questions, depth, source_id, "lexical")
+        if reads and results:
+            try:
+                results = rerank(
+                    query,
+                    results,
+                    self._loaded_reranker(),
+                    limit=limit,
+                )
+            except EmbeddingError as error:
+                note += f"Not reranked: {error}\n\n"
+        return results[:limit], note
+
+    def _merged(
+        self,
+        questions: Sequence[str],
+        limit: int,
+        source_id: str | None,
+        retrieval: Retrieval,
+    ) -> tuple[EvidenceResult, ...]:
+        if len(questions) == 1:
+            return self._search(questions[0], limit, source_id, retrieval).results
+        depth = max(limit, PHRASING_DEPTH)
+        channels: tuple[tuple[Retrieval, float], ...] = (
+            ("semantic", DEFAULT_SEMANTIC_WEIGHT),
+            ("lexical", DEFAULT_LEXICAL_WEIGHT),
+        )
+        rankings, weights = [], []
+        for channel, weight in channels:
+            if retrieval not in {channel, "hybrid"}:
+                continue
+            for question in questions:
+                rankings.append(
+                    self._search(question, depth, source_id, channel).results
+                )
+                weights.append(weight)
+        return fuse_rankings(rankings, weights, limit=limit)
+
+    def _loaded_reranker(self) -> RerankProvider:
+        with self._lock:
+            if self._reranker is None:
+                assert self._reranker_for is not None
+                self._reranker = self._reranker_for()
+            return self._reranker
 
     def read(self, evidence_id: str, *, before: int = 1, after: int = 1) -> str:
         if not (0 <= before <= MAX_NEIGHBOURS and 0 <= after <= MAX_NEIGHBOURS):
@@ -290,6 +380,7 @@ def build_server(reader: CorpusReader, *, name: str):  # type: ignore[no-untyped
         limit: int = DEFAULT_RESULTS,
         source: str | None = None,
         retrieval: Retrieval = DEFAULT_RETRIEVAL,
+        phrasings: list[str] | None = None,
     ) -> str:
         """Find passages in this private library of books and documents.
 
@@ -297,11 +388,19 @@ def build_server(reader: CorpusReader, *, name: str):  # type: ignore[no-untyped
         section, and the exact text. For the name of a class, function, or parameter
         use `hybrid`, which also matches words, or `lexical`, which only matches words.
         `source` takes an ID from `sources` and keeps the search to one book. `limit` is
-        at most 20.
+        at most 20. `phrasings` takes up to 8 other ways to put the same question, and the
+        results are merged into one list: use it when authors may word the matter
+        differently.
         """
 
         return guarded(
-            lambda: reader.search(query, limit=limit, source=source, retrieval=retrieval)
+            lambda: reader.search(
+                query,
+                limit=limit,
+                source=source,
+                retrieval=retrieval,
+                phrasings=phrasings or (),
+            )
         )
 
     @server.tool(annotations=read_only, structured_output=False)

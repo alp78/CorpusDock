@@ -13,6 +13,11 @@ from threading import Lock
 from time import perf_counter
 from typing import Any, Protocol
 
+from corpusdock.apple_silicon import (
+    MLXQwen3Encoder,
+    mlx_supports,
+    pools_last_token,
+)
 from corpusdock.retrieval import (
     DEFAULT_SEARCH_LIMIT,
     MAX_SEARCH_LIMIT,
@@ -236,9 +241,16 @@ class SentenceTransformersEmbeddingProvider:
         self._inference = Lock()
         self._batch_size = batch_size
         self._show_progress = show_progress
+        self._model_path = resolved_path
+        self._document_encoder: MLXQwen3Encoder | None = None
+        self._uses_mlx = (
+            truncate_dimension is None
+            and mlx_supports(resolved_path, str(loaded_model.device))
+            and pools_last_token(resolved_path)
+        )
         self._info = EmbeddingModelInfo(
             provider="local_sentence_transformers",
-            runtime="sentence-transformers",
+            runtime="sentence-transformers" + ("+mlx" if self._uses_mlx else ""),
             runtime_version=runtime_version,
             model_id=public_model_id,
             model_revision=resolved_revision,
@@ -284,6 +296,8 @@ class SentenceTransformersEmbeddingProvider:
         method = self._model.encode_query if query else self._model.encode_document
         try:
             with self._inference:
+                if self._uses_mlx and not query:
+                    return self._embed_documents_with_mlx(clean_texts)
                 vectors = method(
                     list(clean_texts),
                     batch_size=self._batch_size,
@@ -299,6 +313,24 @@ class SentenceTransformersEmbeddingProvider:
                 "embedding_inference_failed",
                 f"Local {kind} embedding failed: {error}.",
             ) from error
+
+    def _embed_documents_with_mlx(self, texts: Sequence[str]) -> object:
+        # Loaded with the first document, so that a server that only answers questions
+        # does not hold a second copy of the model.
+        if self._document_encoder is None:
+            self._document_encoder = MLXQwen3Encoder(self._model_path)
+        name = self._info.document_prompt_name
+        prompt = self._model.prompts.get(name, "") if name else ""
+        sequences = self._model.tokenizer(
+            [prompt + text for text in texts],
+            truncation=True,
+            max_length=self._info.max_sequence_tokens,
+        )["input_ids"]
+        np = _numpy()
+        states = self._document_encoder.last_states(
+            sequences, show_progress=self._show_progress
+        )
+        return states / np.linalg.norm(states, axis=1, keepdims=True)
 
     def _record_accelerator_memory(self) -> None:
         device = getattr(self._model, "device", None)

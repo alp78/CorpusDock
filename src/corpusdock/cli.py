@@ -85,6 +85,12 @@ from corpusdock.manifest import (
 )
 from corpusdock.hybrid import HybridSearchBackend
 from corpusdock.mcp_server import CorpusQueryError, CorpusReader, serve
+from corpusdock.reranking import (
+    CrossEncoderRerankProvider,
+    DEFAULT_RERANKER_MODEL,
+    DEFAULT_RERANK_CANDIDATES,
+    rerank,
+)
 from corpusdock.retrieval import (
     DEFAULT_SEARCH_LIMIT,
     MAX_SEARCH_LIMIT,
@@ -163,6 +169,37 @@ def _add_embedding_options(
             type=int,
             help="Optional output dimension for a model trained to support truncation.",
         )
+
+
+def _add_reranker_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--rerank",
+        action="store_true",
+        help="Let a second local model read the first 50 results and reorder them.",
+    )
+    parser.add_argument(
+        "--reranker-model",
+        default=DEFAULT_RERANKER_MODEL,
+        help=(
+            "Local directory or namespace/model ID of a cross-encoder "
+            f"(default: {DEFAULT_RERANKER_MODEL})."
+        ),
+    )
+    parser.add_argument(
+        "--reranker-revision", help="Optional commit, tag, or branch of the reranker."
+    )
+
+
+def _reranker(
+    project_root: Path, args: argparse.Namespace
+) -> CrossEncoderRerankProvider:
+    return CrossEncoderRerankProvider(
+        args.reranker_model,
+        revision=args.reranker_revision,
+        cache_dir=args.model_cache or model_cache_dir_for(project_root),
+        allow_download=args.allow_model_download,
+        device=args.device,
+    )
 
 
 def _add_analysis_model_options(parser: argparse.ArgumentParser) -> None:
@@ -487,6 +524,7 @@ def build_parser() -> argparse.ArgumentParser:
         default_model=None,
         include_truncation=False,
     )
+    _add_reranker_options(search_parser)
     search_parser.set_defaults(handler=_search_sources)
 
     eval_parser = commands.add_parser(
@@ -699,6 +737,7 @@ def build_parser() -> argparse.ArgumentParser:
         default_model=None,
         include_truncation=False,
     )
+    _add_reranker_options(mcp_parser)
     mcp_parser.set_defaults(handler=_serve_mcp)
 
     doctor_parser = commands.add_parser(
@@ -721,6 +760,7 @@ def _serve_mcp(args: argparse.Namespace) -> int:
     reader = CorpusReader(
         project_root,
         lambda descriptor: _semantic_query_provider(project_root, descriptor, args),
+        (lambda: _reranker(project_root, args)) if args.rerank else None,
     )
     serve(reader, name=args.name or project_root.name)
     return 0
@@ -926,10 +966,20 @@ def _search_sources(args: argparse.Namespace) -> int:
         backend = exact_backend
     response = backend.search(
         args.query,
-        limit=args.limit,
+        limit=max(args.limit, DEFAULT_RERANK_CANDIDATES) if args.rerank else args.limit,
         source_id=args.source,
         match_mode=args.match,
     )
+    if args.rerank and response.results:
+        response = replace(
+            response,
+            results=rerank(
+                args.query,
+                response.results,
+                _reranker(project_root, args),
+                limit=args.limit,
+            ),
+        )
     if args.json:
         print(
             json.dumps(response.to_dict(), ensure_ascii=False, indent=2, sort_keys=True)

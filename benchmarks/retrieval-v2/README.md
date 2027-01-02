@@ -82,7 +82,7 @@ The first command stores vectors and non-content provenance in the ignored `.cor
 
 ## Hybrid fusion and reranker decision
 
-The deployed hybrid path requests up to 60 results from both SQLite FTS5 and the persistent Qwen index, then uses equal-weight reciprocal-rank fusion with `k=60`. The stable tie order is lexical rank, semantic rank, then evidence ID. On the RTX 5080 CUDA run it preserved all dense quality metrics:
+The deployed hybrid path requests up to 60 results from both SQLite FTS5 and the persistent Qwen index, then uses reciprocal-rank fusion with `k=60` and a weight of 0.3 for words against 1 for meaning. Every gate below also held at equal weight, the earlier default. The stable tie order is lexical rank, semantic rank, then evidence ID. On the RTX 5080 CUDA run it preserved all dense quality metrics:
 
 | Retrieval path | Recall@3 | MRR@3 | Locator accuracy | Query p50 |
 |---|---:|---:|---:|---:|
@@ -100,7 +100,7 @@ corpusdock eval benchmarks/retrieval-v2/judgments.json \
   --device cuda --no-verify --json
 ```
 
-`Qwen/Qwen3-Reranker-0.6B` at immutable revision `e61197ed…` was also tested locally over all 15 candidates. Its repository declared only standard Transformers and Sentence Transformers modules and loaded with `trust_remote_code=False`. It did not earn inclusion: Recall@3 remained `1.0`, MRR@3 fell to `0.982759`, reranking alone added `75.58 ms` p50, and total warm search latency rose to `132.11 ms` p50. The experiment used about 1.2 GB of additional model files and peaked at 2.79 GB CUDA allocation with the embedding and reranking models resident. CorpusDock therefore ships fusion without a reranker until a harder versioned gate demonstrates a quality gain worth that cost. See the official [Qwen3 reranker model card](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B).
+`Qwen/Qwen3-Reranker-0.6B` at immutable revision `e61197ed…` was also tested locally over all 15 candidates. Its repository declared only standard Transformers and Sentence Transformers modules and loaded with `trust_remote_code=False`. It did not earn inclusion: Recall@3 remained `1.0`, MRR@3 fell to `0.982759`, reranking alone added `75.58 ms` p50, and total warm search latency rose to `132.11 ms` p50. The experiment used about 1.2 GB of additional model files and peaked at 2.79 GB CUDA allocation with the embedding and reranking models resident. Fifteen passages that the first search already ranks without a fault cannot show what a reranker adds, and the same model later earned its place on a harder test: 105 questions over two private corpora of 4,399 and 38,040 passages, where a full answer stood in the first six for 97 % with it and four extra phrasings, and for 90 % by meaning alone. It is therefore offered as the option `--rerank` and stays off by default. Those corpora are private books, so that test cannot be reproduced from this repository. See the official [Qwen3 reranker model card](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B).
 
 ## CUDA
 

@@ -6,7 +6,12 @@ import pytest
 
 from corpusdock.contracts import CitationLocator, EvidenceResult
 from corpusdock.hybrid import FusionConfig, HybridSearchBackend
-from corpusdock.retrieval import RetrievalError, SearchResponse, VerificationReport
+from corpusdock.retrieval import (
+    MAX_SEARCH_LIMIT,
+    RetrievalError,
+    SearchResponse,
+    VerificationReport,
+)
 
 
 TIMESTAMP = "2026-08-11T12:00:00Z"
@@ -81,7 +86,9 @@ def test_rrf_promotes_consensus_and_uses_stable_lexical_tie_break() -> None:
     semantic_only = _evidence("c", "3")
     lexical = _StaticBackend((first, consensus))
     semantic = _StaticBackend((semantic_only, consensus))
-    backend = HybridSearchBackend(lexical, semantic)
+    backend = HybridSearchBackend(
+        lexical, semantic, config=FusionConfig(lexical_weight=1.0)
+    )
 
     response = backend.search("fixture query", limit=3)
 
@@ -97,6 +104,23 @@ def test_rrf_promotes_consensus_and_uses_stable_lexical_tie_break() -> None:
     assert response.results[2].score == round(1 / 61, 12)
     assert response.results[0].excerpt == consensus.excerpt
     assert backend.verify(first.evidence_id).checks == ("fixture",)
+
+
+def test_words_support_the_ranking_by_meaning_and_do_not_lead_it() -> None:
+    by_words = _evidence("a", "1")
+    by_meaning = _evidence("b", "2")
+    both = _evidence("c", "3")
+    backend = HybridSearchBackend(
+        _StaticBackend((by_words, both)), _StaticBackend((by_meaning, both))
+    )
+
+    results = backend.search("fixture query", limit=3).results
+
+    assert [result.evidence_id for result in results] == [
+        both.evidence_id,
+        by_meaning.evidence_id,
+        by_words.evidence_id,
+    ]
 
 
 def test_hybrid_preserves_source_filter_and_expands_for_large_output() -> None:
@@ -144,7 +168,7 @@ def test_hybrid_rejects_index_and_evidence_disagreement() -> None:
     "config",
     (
         {"candidate_limit": 0},
-        {"candidate_limit": 101},
+        {"candidate_limit": MAX_SEARCH_LIMIT + 1},
         {"rrf_k": 0},
         {"lexical_weight": 0.0},
         {"semantic_weight": float("nan")},

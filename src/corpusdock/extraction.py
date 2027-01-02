@@ -15,6 +15,7 @@ from pathlib import Path, PurePosixPath
 import re
 import struct
 from typing import Any, Literal
+from urllib.parse import unquote
 from uuid import uuid4
 import zipfile
 from xml.etree import ElementTree as ET
@@ -35,7 +36,7 @@ from corpusdock.mobi_huffcdic import HuffCdicDecoder, HuffCdicError
 EXTRACTION_SCHEMA_VERSION = 2
 PARSER_ALGORITHM_VERSIONS = {
     "docx": 1,
-    "epub": 1,
+    "epub": 2,
     "mobi": 1,
     "pdf": 1,
     "txt": 1,
@@ -614,6 +615,8 @@ def _extract_epub(source: SourceRecord, path: Path) -> _ParserResult:
         package_directory = str(PurePosixPath(rootfile).parent)
         manifest_items = _epub_manifest_items(package)
         spine = _epub_spine(package)
+        contents = _epub_contents(archive, package, package_directory)
+        contents_title: str | None = None
         title = _first_element_text(package, "title")
         encryption_metadata = "META-INF/encryption.xml" in archive.namelist()
 
@@ -635,14 +638,19 @@ def _extract_epub(source: SourceRecord, path: Path) -> _ParserResult:
                 warnings.append(f"epub_non_html_spine_item: '{href}' was skipped.")
                 coverage_complete = False
                 continue
-            item_path = _resolve_archive_path(package_directory, href)
+            item_path = _epub_member(archive, package_directory, href)
             try:
                 item_bytes = _read_archive_entry(archive, item_path)
             except ExtractionError as error:
                 warnings.append(f"{error.code}: {error}")
                 coverage_complete = False
                 continue
-            blocks, decode_warnings = _parse_html_blocks(item_bytes)
+            blocks, decode_warnings = _parse_html_blocks(
+                item_bytes, contents.get(item_path), contents_title
+            )
+            contents_title = _last_contents_title(
+                contents.get(item_path), contents_title
+            )
             warnings.extend(f"epub_{item_id}: {warning}" for warning in decode_warnings)
             if decode_warnings:
                 coverage_complete = False
@@ -656,7 +664,7 @@ def _extract_epub(source: SourceRecord, path: Path) -> _ParserResult:
             spine_item = f"{spine_index}:{item_id}:{href}"
             for block_index, block in enumerate(blocks, start=1):
                 heading = block.heading
-                label = heading or f"spine item {spine_index}, block {block_index}"
+                label = heading or f"section {spine_index}, paragraph {block_index}"
                 drafts.append(
                     _AnchorDraft(
                         key=f"epub-spine:{spine_index:04d}:block:{block_index:06d}",
@@ -1064,6 +1072,91 @@ def _epub_spine(package: ET.Element) -> tuple[tuple[str, bool], ...]:
     return tuple(result)
 
 
+def _epub_member(archive: zipfile.ZipFile, base_directory: str, href: str) -> str:
+    """Resolve a link inside the book, which may write a file name percent-encoded."""
+
+    path = _resolve_archive_path(base_directory, href)
+    if path in archive.NameToInfo:
+        return path
+    return _resolve_archive_path(base_directory, unquote(href.split("#", maxsplit=1)[0]))
+
+
+def _epub_contents(
+    archive: zipfile.ZipFile, package: ET.Element, package_directory: str
+) -> dict[str, dict[str, str]]:
+    """Return the book's own table of contents: file, then anchor, then title.
+
+    The anchor "" stands for the start of a file. Many converted books mark their
+    headings by style alone, and this table is then the only place that names them.
+    """
+
+    navigation: str | None = None
+    ncx: str | None = None
+    for element in package.iter():
+        if _local_name(element.tag) != "item" or not element.attrib.get("href"):
+            continue
+        if "nav" in element.attrib.get("properties", "").split():
+            navigation = element.attrib["href"]
+        elif element.attrib.get("media-type") == "application/x-dtbncx+xml":
+            ncx = element.attrib["href"]
+    for href, read_links in ((navigation, _navigation_links), (ncx, _ncx_links)):
+        if href is None:
+            continue
+        try:
+            path = _epub_member(archive, package_directory, href)
+            links = read_links(_read_archive_entry(archive, path))
+        except (ExtractionError, ET.ParseError):
+            # A broken table of contents costs the titles, never the text.
+            continue
+        contents: dict[str, dict[str, str]] = {}
+        for target, title in links:
+            file_part, _, anchor = target.partition("#")
+            try:
+                item_path = (
+                    _epub_member(archive, str(PurePosixPath(path).parent), file_part)
+                    if file_part
+                    else path
+                )
+            except ExtractionError:
+                continue
+            contents.setdefault(item_path, {}).setdefault(unquote(anchor), title)
+        if contents:
+            return contents
+    return {}
+
+
+def _navigation_links(payload: bytes) -> list[tuple[str, str]]:
+    parser = _NavigationParser()
+    parser.feed(_decode_markup(payload)[0])
+    parser.close()
+    return parser.links
+
+
+def _ncx_links(payload: bytes) -> list[tuple[str, str]]:
+    links: list[tuple[str, str]] = []
+    for point in ET.fromstring(payload).iter():
+        if _local_name(point.tag) != "navPoint":
+            continue
+        title = target = None
+        for child in point:
+            name = _local_name(child.tag)
+            if name == "navLabel":
+                title = " ".join("".join(child.itertext()).split())
+            elif name == "content":
+                target = child.attrib.get("src")
+        if title and target:
+            links.append((target, title))
+    return links
+
+
+def _last_contents_title(
+    anchors: dict[str, str] | None, previous: str | None
+) -> str | None:
+    """Return the title that still applies where the next file begins."""
+
+    return list(anchors.values())[-1] if anchors else previous
+
+
 def _first_element_text(element: ET.Element, name: str) -> str | None:
     for child in element.iter():
         if _local_name(child.tag) == name and child.text and child.text.strip():
@@ -1105,9 +1198,11 @@ def _resolve_archive_path(base_directory: str, href: str) -> str:
 
 def _parse_html_blocks(
     payload: bytes,
+    contents: dict[str, str] | None = None,
+    contents_title: str | None = None,
 ) -> tuple[tuple[_HtmlBlock, ...], tuple[str, ...]]:
     text, encoding, warnings = _decode_markup(payload)
-    parser = _HtmlBlockParser()
+    parser = _HtmlBlockParser(contents or {}, contents_title)
     parser.feed(text)
     parser.close()
     result_warnings = list(warnings)
@@ -1148,9 +1243,14 @@ class _HtmlBlockParser(HTMLParser):
     }
     _SKIP_TAGS = {"head", "script", "style", "title", "nav"}
 
-    def __init__(self) -> None:
+    def __init__(
+        self, contents: dict[str, str] | None = None, contents_title: str | None = None
+    ) -> None:
         super().__init__(convert_charrefs=True)
         self.blocks: list[_HtmlBlock] = []
+        # Titles from the book's table of contents, used until a real heading appears.
+        self._contents = contents or {}
+        self._contents_title = self._contents.get("", contents_title)
         self._open_tags: list[str] = []
         self._body_depth = 0
         self._seen_body = False
@@ -1162,7 +1262,9 @@ class _HtmlBlockParser(HTMLParser):
         self._heading: str | None = None
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
-        del attrs
+        for name, value in attrs:
+            if name in {"id", "name"} and value and value in self._contents:
+                self._contents_title = self._contents[value]
         normalized_tag = tag.lower()
         self._open_tags.append(normalized_tag)
         if normalized_tag == "body":
@@ -1208,7 +1310,11 @@ class _HtmlBlockParser(HTMLParser):
         loose_text = _clean_html_text("".join(self._loose_chunks), tag="p")
         if loose_text:
             self.blocks.append(
-                _HtmlBlock(text=loose_text, tag="p", heading=self._heading)
+                _HtmlBlock(
+                    text=loose_text,
+                    tag="p",
+                    heading=self._heading or self._contents_title,
+                )
             )
 
     def _in_content(self) -> bool:
@@ -1224,7 +1330,7 @@ class _HtmlBlockParser(HTMLParser):
         assert self._active_tag is not None
         text = _clean_html_text("".join(self._active_chunks), tag=self._active_tag)
         if text:
-            heading = self._heading
+            heading = self._heading or self._contents_title
             if self._active_tag in {"h1", "h2", "h3", "h4", "h5", "h6"}:
                 heading = text
                 self._heading = text
@@ -1234,6 +1340,39 @@ class _HtmlBlockParser(HTMLParser):
         self._active_tag = None
         self._active_depth = None
         self._active_chunks = []
+
+
+class _NavigationParser(HTMLParser):
+    """Collect the links of an EPUB 3 table of contents, leaving out other lists."""
+
+    def __init__(self) -> None:
+        super().__init__(convert_charrefs=True)
+        self.links: list[tuple[str, str]] = []
+        self._navs: list[bool] = []
+        self._target: str | None = None
+        self._title: list[str] = []
+
+    def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
+        values = dict(attrs)
+        if tag == "nav":
+            kind = (values.get("epub:type") or "toc").split()
+            self._navs.append("toc" in kind)
+        elif tag == "a" and self._navs and self._navs[-1] and values.get("href"):
+            self._target = values["href"]
+            self._title = []
+
+    def handle_endtag(self, tag: str) -> None:
+        if tag == "nav" and self._navs:
+            self._navs.pop()
+        elif tag == "a" and self._target is not None:
+            title = " ".join("".join(self._title).split())
+            if title:
+                self.links.append((self._target, title))
+            self._target = None
+
+    def handle_data(self, data: str) -> None:
+        if self._target is not None:
+            self._title.append(data)
 
 
 def _clean_html_text(value: str, *, tag: str) -> str:

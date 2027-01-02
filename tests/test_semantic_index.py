@@ -17,7 +17,7 @@ from corpusdock.cli import main
 from corpusdock.embeddings import EmbeddingError, EmbeddingModelInfo
 from corpusdock.evaluation import evaluate_retrieval, load_evaluation_dataset
 from corpusdock.extraction import extract_source, write_extraction_artifact
-from corpusdock.hybrid import HybridSearchBackend
+from corpusdock.hybrid import DEFAULT_LEXICAL_WEIGHT, HybridSearchBackend
 from corpusdock.manifest import ManifestStore
 from corpusdock.retrieval import (
     RetrievalError,
@@ -406,7 +406,7 @@ def test_semantic_cli_builds_searches_and_reports_index_health(
     )
     hybrid_response = json.loads(capsys.readouterr().out)
     assert hybrid_response["result_count"] == 1
-    assert hybrid_response["results"][0]["score"] == round(2 / 61, 12)
+    assert hybrid_response["results"][0]["score"] == round((1 + DEFAULT_LEXICAL_WEIGHT) / 61, 12)
 
     assert (
         main(

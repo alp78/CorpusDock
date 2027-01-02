@@ -27,7 +27,7 @@
         "algorithm": "reciprocal_rank_fusion",
         "candidate_limit": 60,
         "rrf_k": 60,
-        "lexical_weight": 1.0,
+        "lexical_weight": 0.3,
         "semantic_weight": 1.0,
         "tie_break": "lexical_rank,semantic_rank,evidence_id"
       },
@@ -38,7 +38,7 @@
   },
   "reranker_experiment": {
     "retained": false,
-    "reason": "No recall gain, lower MRR, and materially higher latency than hybrid fusion.",
+    "reason": "No recall gain, lower MRR, and materially higher latency than hybrid fusion on these 15 chunks. Offered as an option since a harder private test showed a gain.",
     "model_id": "Qwen/Qwen3-Reranker-0.6B",
     "model_revision": "e61197ed45024b0ed8a2d74b80b4d909f1255473",
     "candidate_limit": 15,

@@ -5,6 +5,8 @@ from pathlib import Path
 import struct
 import zipfile
 
+import pytest
+
 from corpusdock.extraction import (
     EXTRACTION_SCHEMA_VERSION,
     PARSER_ALGORITHM_VERSIONS,
@@ -287,6 +289,95 @@ def test_pdf_missing_text_is_reported_and_never_inferred(tmp_path: Path) -> None
         "unresolved_pdf_pages": 1,
         "sources_with_unresolved_pages": 1,
     }
+
+
+_CONTENTS_NAV = """<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
+<nav epub:type="landmarks"><ol><li><a href="part-one.html">Start reading</a></li></ol></nav>
+<nav epub:type="toc"><ol>
+<li><a href="part-one.html">1 Patterns</a></li>
+<li><a href="part-one.html#pos20">1.1 Workflow <i>Patterns</i></a></li>
+<li><a href="part%20three.html#pos30">2 Evaluation</a></li>
+</ol></nav></body></html>"""
+_CONTENTS_NCX = """<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>
+<navPoint id="a"><navLabel><text>1 Patterns</text></navLabel><content src="part-one.html"/>
+<navPoint id="b"><navLabel><text>1.1 Workflow Patterns</text></navLabel><content src="part-one.html#pos20"/></navPoint></navPoint>
+<navPoint id="c"><navLabel><text>2 Evaluation</text></navLabel><content src="part%20three.html#pos30"/></navPoint>
+</navMap></ncx>"""
+
+
+def _write_epub_without_headings(path: Path, contents: str | None) -> None:
+    table = {
+        "nav": '<item id="t" href="t.xhtml" media-type="application/xhtml+xml" properties="nav"/>',
+        "ncx": '<item id="t" href="t.xhtml" media-type="application/x-dtbncx+xml"/>',
+        "broken": '<item id="t" href="t.xhtml" media-type="application/x-dtbncx+xml"/>',
+        None: "",
+    }[contents]
+    files = {
+        "META-INF/container.xml": """<container xmlns="urn:oasis:names:tc:opendocument:xmlns:container">
+<rootfiles><rootfile full-path="OEBPS/content.opf"/></rootfiles></container>""",
+        "OEBPS/content.opf": f"""<package xmlns="http://www.idpf.org/2007/opf"><manifest>{table}
+<item id="p1" href="part-one.html" media-type="text/html"/><item id="p2" href="part-two.html" media-type="text/html"/>
+<item id="p3" href="part%20three.html" media-type="text/html"/></manifest>
+<spine><itemref idref="p1"/><itemref idref="p2"/><itemref idref="p3"/></spine></package>""",
+        "OEBPS/part-one.html": """<html><body><p class="h1">1 Patterns</p><p>Opening text.</p>
+<p class="h2" id="pos20">1.1 Workflow Patterns</p><p>Workflow text.</p></body></html>""",
+        "OEBPS/part-two.html": "<html><body><p>Continued in the next file.</p></body></html>",
+        "OEBPS/part three.html": """<html><body><p>Last lines.</p><p><a id="pos30"></a>2 Evaluation</p>
+<p>Evaluation text.</p><h2>A marked heading</h2><p>Text under it.</p></body></html>""",
+    }
+    if contents:
+        files["OEBPS/t.xhtml"] = {
+            "nav": _CONTENTS_NAV,
+            "ncx": _CONTENTS_NCX,
+            "broken": "<ncx><navMap>",
+        }[contents]
+    with zipfile.ZipFile(path, "w") as archive:
+        for name, text in files.items():
+            archive.writestr(name, text)
+
+
+@pytest.mark.parametrize("contents", ["nav", "ncx"])
+def test_epub_without_marked_headings_takes_them_from_its_table_of_contents(
+    tmp_path: Path, contents: str
+) -> None:
+    project_root = tmp_path / "corpus"
+    source_path = tmp_path / "fixture.epub"
+    _write_epub_without_headings(source_path, contents)
+
+    _, source = _register(project_root, source_path)
+
+    artifact = extract_source(source, source_path, now=lambda: TIMESTAMP)
+
+    assert [(a.text, a.locator.heading) for a in artifact.anchors] == [
+        ("1 Patterns", "1 Patterns"),
+        ("Opening text.", "1 Patterns"),
+        ("1.1 Workflow Patterns", "1.1 Workflow Patterns"),
+        ("Workflow text.", "1.1 Workflow Patterns"),
+        ("Continued in the next file.", "1.1 Workflow Patterns"),
+        ("Last lines.", "1.1 Workflow Patterns"),
+        ("2 Evaluation", "2 Evaluation"),
+        ("Evaluation text.", "2 Evaluation"),
+        ("A marked heading", "A marked heading"),
+        ("Text under it.", "A marked heading"),
+    ]
+    assert artifact.anchors[3].locator.label == "1.1 Workflow Patterns"
+
+
+@pytest.mark.parametrize("contents", [None, "broken"])
+def test_epub_without_any_headings_gives_a_place_that_is_not_taken_for_a_page(
+    tmp_path: Path, contents: str | None
+) -> None:
+    project_root = tmp_path / "corpus"
+    source_path = tmp_path / "fixture.epub"
+    _write_epub_without_headings(source_path, contents)
+
+    _, source = _register(project_root, source_path)
+
+    artifact = extract_source(source, source_path, now=lambda: TIMESTAMP)
+
+    assert artifact.status == "complete"
+    assert artifact.anchors[1].locator.heading is None
+    assert artifact.anchors[1].locator.label == "section 1, paragraph 2"
 
 
 def test_epub_extraction_tracks_spine_item_heading_and_offsets(tmp_path: Path) -> None:

@@ -41,7 +41,8 @@ SEARCH_RESPONSE_SCHEMA_VERSION = 1
 VERIFICATION_SCHEMA_VERSION = 1
 INDEX_FILE_NAME = "index.sqlite3"
 DEFAULT_SEARCH_LIMIT = 10
-MAX_SEARCH_LIMIT = 100
+# High enough for a caller that reads widely and filters what it gets.
+MAX_SEARCH_LIMIT = 1000
 
 MatchMode = Literal["all", "any", "phrase"]
 

@@ -194,6 +194,7 @@ Every search hit returns:
 - Exact lexical search uses the words of the query.
 - Semantic search uses a persistent local vector index.
 - Hybrid search combines both with deterministic reciprocal-rank fusion, without changing the evidence.
+- An optional local reranker reads the first fifty results against the question and reorders them.
 - A versioned evaluator compares exact and semantic retrieval under the same evidence and citation contract.
 
 **Derived analysis, optional**
@@ -241,6 +242,10 @@ corpusdock sync ./documents --sentence-device mps
 ```
 
 The device is recorded with each chunk artifact but is not part of its identity, so chunks made on one device are reused on another.
+
+## Places in EPUB files
+
+An EPUB has no pages, so a passage is cited by the heading it stands under. Many converted books mark their headings by style alone. For those, and for text before the first marked heading, CorpusDock takes the title from the book's own table of contents, EPUB 3 navigation or NCX. A passage that no title covers is cited as `section 12, paragraph 40`, which is a position in the file and not a page. Passages end at these headings, as at marked ones.
 
 ## Ingestion contract
 
@@ -303,7 +308,7 @@ corpusdock search "how teams preserve operational knowledge" \
 
 The semantic database contains normalized float32 vectors and stable source, chunk, and evidence IDs, but no excerpts or source paths. Results are resolved from the exact index and therefore return the same exact excerpts, locators, citations, coverage, and evidence IDs as lexical search. Run `corpusdock verify <evidence-id>` for live source-byte verification. Re-run `corpusdock embed` after rebuilding an exact index whose content changed. The builder reuses vectors by stable evidence ID and embeds only new or changed chunks; removed evidence is omitted. Semantic search rejects a stale or checksum-invalid index until that atomic rebuild completes.
 
-Hybrid search requests up to 60 candidates from both SQLite FTS5 and the persistent semantic index, then applies equal-weight reciprocal-rank fusion with `k=60`. Agreement between the independent rankings is rewarded without trying to normalize incompatible BM25 and cosine scores. Ties use lexical rank, semantic rank, and stable evidence ID in that order, so the same indexes produce the same result order across platforms. The returned score is the fusion score; excerpts and citations still come unchanged from the exact index. Use `--match any` when a long natural-language query should contribute broad lexical candidates.
+Hybrid search requests up to 60 candidates from both SQLite FTS5 and the persistent semantic index, then applies reciprocal-rank fusion with `k=60`, where the ranking by words weighs 0.3 and the ranking by meaning 1. At equal weight, words pulled a strong dense ranking down: on 105 questions over two private corpora, the passage a question was written from stood in the first six for 47 %, against 55 % at this weight and 54 % by meaning alone. Agreement between the independent rankings is rewarded without trying to normalize incompatible BM25 and cosine scores. Ties use lexical rank, semantic rank, and stable evidence ID in that order, so the same indexes produce the same result order across platforms. The returned score is the fusion score; excerpts and citations still come unchanged from the exact index. Use `--match any` when a long natural-language query should contribute broad lexical candidates.
 
 On supported NVIDIA hardware, install the CUDA runtime and use the GPU for both the one-time corpus build and query inference:
 
@@ -314,7 +319,22 @@ corpusdock search "how teams preserve operational knowledge" \
   --retrieval hybrid --device cuda
 ```
 
-On Apple silicon, the same commands take `--device mps`.
+On Apple silicon, the same commands take `--device mps`. With the extra `mlx`, `embed` runs Qwen3 models through MLX, which embedded 19 to 25 passages a second on an M2 Pro instead of 8, with a cosine of at least 0.9997 to the vectors of the reference runtime. Existing vectors stay valid. `--embedding-batch-size` has no effect there, because a batch is then a number of tokens:
+
+```bash
+uv sync --extra local-models-mps --extra semantic --extra mlx
+```
+
+### Local reranking
+
+`--rerank` lets a second local model, `Qwen/Qwen3-Reranker-0.6B`, read the first 50 results together with the question. Its order and the order of the search are fused by rank. The model takes 1.2 GB and is fetched only with `--allow-model-download`:
+
+```bash
+corpusdock search "how teams preserve operational knowledge" \
+  --retrieval hybrid --match any --rerank --allow-model-download --device mps
+```
+
+On 105 questions over two private corpora, a passage with the full answer was in the first six results for 97 % with four extra phrasings and the reranker, against 90 % by meaning alone. Reading 50 passages takes about three seconds on an M2 Pro with the extra `mlx`. The reranker orders a short list well and filters a long one badly: over 300 candidates for a broad question it could not tell useful passages from the rest.
 
 ### Evidence-grounded local analysis
 
@@ -380,6 +400,8 @@ claude mcp add my-library --scope user -- \
 
 - Returns ranked passages with their book, page or section, and exact text
 - Is semantic by default, hybrid or lexical on request
+- Takes up to eight other phrasings of a question and returns one merged list
+- Reranks its results when the server was started with `--rerank`
 
 **`read`**
 

@@ -269,6 +269,78 @@ def test_search_falls_back_when_the_model_cannot_load(
     assert "Searched by words only: The model is not cached." in answer
 
 
+class _Reranker:
+    """Prefer passages that name a word, and remember what was asked."""
+
+    def __init__(self, word: str) -> None:
+        self.word = word
+        self.calls: list[tuple[str, int]] = []
+
+    def scores(self, question: str, texts):  # type: ignore[no-untyped-def]
+        self.calls.append((question, len(texts)))
+        return [float(self.word in text) for text in texts]
+
+
+@pytest.mark.parametrize("retrieval", ["semantic", "hybrid", "lexical"])
+def test_phrasings_of_one_question_give_one_list(
+    corpus: tuple[Path, Path], retrieval: str
+) -> None:
+    project_root, _ = corpus
+    build_semantic_index(project_root, _KeywordProvider(), now=lambda: TIMESTAMP)
+    reader = _reader(project_root)
+
+    answer = reader.search(
+        "telescope",
+        limit=7,
+        retrieval=retrieval,  # type: ignore[arg-type]
+        phrasings=["harbor crane", "telescope", " "],
+    )
+
+    ids = [part.split("]", 1)[0] for part in answer.split("[")[1:]]
+    assert len(ids) == len(set(ids)) > 2
+    assert "telescope rests" in answer and "crane" in answer
+    with pytest.raises(CorpusQueryError, match="at most 8"):
+        reader.search("telescope", phrasings=["another way"] * 9)
+
+
+def test_reranker_loads_once_and_reads_the_question_itself(
+    corpus: tuple[Path, Path],
+) -> None:
+    project_root, _ = corpus
+    build_semantic_index(project_root, _KeywordProvider(), now=lambda: TIMESTAMP)
+    third = _reader(project_root).find("ships", limit=3)[0][2].excerpt
+    loaded: list[_Reranker] = []
+
+    def reranker_for() -> _Reranker:
+        loaded.append(_Reranker(third))
+        return loaded[-1]
+
+    reader = CorpusReader(project_root, lambda _: _KeywordProvider(), reranker_for)
+    first = reader.search("ships", limit=2, phrasings=["harbor"])
+    reader.search("ships", limit=2)
+    unread, _ = reader.find("ships", limit=2, reranked=False)
+
+    assert third in first and third not in [item.excerpt for item in unread]
+    assert len(loaded) == 1
+    assert [question for question, _ in loaded[0].calls] == ["ships", "ships"]
+    assert all(count > 1 for _, count in loaded[0].calls)
+
+
+def test_search_says_when_the_reranker_cannot_load(corpus: tuple[Path, Path]) -> None:
+    project_root, _ = corpus
+    build_semantic_index(project_root, _KeywordProvider(), now=lambda: TIMESTAMP)
+
+    def reranker_for():  # type: ignore[no-untyped-def]
+        raise EmbeddingError("embedding_model_not_cached", "The model is not cached.")
+
+    answer = CorpusReader(
+        project_root, lambda _: _KeywordProvider(), reranker_for
+    ).search("ships", limit=2)
+
+    assert answer.startswith("Not reranked: The model is not cached.")
+    assert "crane" in answer
+
+
 def test_read_returns_neighbours_in_document_order(corpus: tuple[Path, Path]) -> None:
     project_root, _ = corpus
     reader = _reader(project_root)
