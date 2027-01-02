@@ -8,7 +8,7 @@
 ![Windows, macOS and Linux](https://img.shields.io/badge/platforms-Windows_%7C_macOS_%7C_Linux-4B6B73)
 ![Documents stay on your computer](https://img.shields.io/badge/documents-stay_on_your_computer-10B981)
 
-CorpusDock reads the books, reports and procedures on your computer and finds the exact passage that answers a question, with the document and the page or section. An AI assistant such as Claude Code can use it as a library and quote it, and you can check every quotation against the original file.
+CorpusDock reads the books, reports and procedures on your computer and finds the exact passage that answers a question, with the document and its place in it, such as the chapter and the page. An AI assistant such as Claude Code can use it as a library and quote it, and you can check every quotation against the original file.
 
 - **Free and open source:** the code is published under the [Apache 2.0 licence](LICENSE).
 - **Windows, macOS and Linux:** no account and no subscription are needed.
@@ -19,6 +19,7 @@ CorpusDock reads the books, reports and procedures on your computer and finds th
 **Reading**
 
 - Formats: PDF, Word (`.docx`), EPUB, MOBI and text files
+- The names of chapters and sections come from the table of contents of a PDF or an EPUB, where it has one.
 - Scanned PDF pages without a text layer are reported, never guessed.
 
 **Search**
@@ -28,12 +29,13 @@ CorpusDock reads the books, reports and procedures on your computer and finds th
 
 **Citations**
 
-- Every passage comes with its document and its page, section or lines.
+- Every passage comes with its document and its place, for example `p. 12, 3 Site access > 3.2 Night access`.
 - CorpusDock verifies that a quoted passage still matches the original file.
 
 **AI assistants**
 
 - Assistants connect through MCP, the common protocol for giving an assistant new tools.
+- Besides searching, an assistant can list the chapters of a book and read a whole section.
 
 ```mermaid
 flowchart LR
@@ -111,7 +113,7 @@ The commands are the same on the three systems.
    uv run corpusdock search "written permit"
    ```
 
-   Each result gives the source, a code that starts with `ev-` and the exact text. To check a passage against the original file, copy its code:
+   Each result gives the source with its place, a code that starts with `ev-`, and the exact text. To check a passage against the original file, copy its code:
 
    ```bash
    uv run corpusdock verify ev-<code>
@@ -172,6 +174,7 @@ flowchart LR
         J -->|best passages first| B
     end
     V --> K2
+    T -->|chapters and sections| B
     G --> B
 ```
 
@@ -211,9 +214,9 @@ The Cartographer is a large language model used for structured information extra
 
 The Brain is a large language model working as an agent: it plans, calls tools and writes. It is not part of CorpusDock. Claude Code or any other assistant that speaks MCP can take the role.
 
-- **In CorpusDock:** it asks the questions, puts each one in several ways, reads the passages it gets back, and answers with the document and the page.
+- **In CorpusDock:** it asks the questions, puts each one in several ways and reads the passages it gets back. Where a passage is not enough, it opens the whole section. It answers with the document and the page.
 - **Why it is needed:** the other models find and order text. None of them understands a request or writes an answer.
-- **With the others:** it sees only what the Seeker and the Judge hand to it, so its answers can be no better than their results. If it runs in the cloud, those passages go to its provider.
+- **With the others:** it sees the passages that the Seeker and the Judge hand to it, and the sections it opens itself. A passage that none of them finds is missing from its answer. If it runs in the cloud, what it reads goes to its provider.
 
 ### Recommended models
 
@@ -282,8 +285,8 @@ The same questions over 15,371 passages of those collections.
 
 **A connected assistant**
 
-- It receives the passages it asks for.
-- If it runs in the cloud, those passages go to its provider.
+- It receives the passages and sections it asks for.
+- If it runs in the cloud, they go to its provider.
 
 ## Licence and author
 
@@ -310,7 +313,7 @@ Every search hit returns:
 
 **PDF files**
 
-- Ingestion reads the text layer only.
+- Ingestion reads the text layer, and the bookmarks for the names of chapters and sections.
 - Scanned pages are reported as unresolved and are never inferred from images.
 
 **Search**
@@ -376,7 +379,14 @@ A passage is cited by its chapter and section where the book carries a table of 
 
 A passage that reaches over two sections is named after the one that holds most of it. Some files list only their cover and copyright page. An entry that would cover more than half of a book therefore names nothing, and those pages are cited by number alone.
 
-Titles of a PDF never decide where a passage ends. An existing corpus gains them at its next `sync`, without a sentence model and without new embeddings: passages keep their IDs, and `corpusdock embed` reuses every vector.
+Not every file carries a table: of the 40 PDF books in the test library, 35 do. A Word or MOBI file is cited by its marked headings.
+
+A corpus built by an earlier version gains the names with these two commands. Its passages keep their text and their IDs, so the sentence model is not needed and `embed` reuses every vector:
+
+```bash
+corpusdock sync ./documents
+corpusdock embed
+```
 
 ## Ingestion contract
 
@@ -546,6 +556,7 @@ claude mcp add my-library --scope user -- \
 
 - Lists the chapters and sections of one book, each with its number of passages
 - Shows the upper levels of a long table first, and opens one branch of it on request
+- Uses the marked headings of a document that has no table of contents, and says so when there are none
 
 **`section`**
 
@@ -560,7 +571,7 @@ claude mcp add my-library --scope user -- \
 - Returns concepts and their supporting passages
 - Is offered only when a graph was built
 
-Every tool is read-only: `sync`, `embed`, and `graph build` stay with the CLI, and a running server takes up a rebuilt index at its next query. When the semantic index is missing or stale, a search falls back to words alone and says so in its answer. Passages are sent to the connected client, so a client backed by a hosted model sends what it reads to that provider.
+Every tool is read-only: `sync`, `embed`, and `graph build` stay with the CLI, and a running server takes up a rebuilt index at its next query. After an update of CorpusDock, restart the assistant to give it the new tools. When the semantic index is missing or stale, a search falls back to words alone and says so in its answer. Passages are sent to the connected client, so a client backed by a hosted model sends what it reads to that provider.
 
 ## Retrieval evaluation
 

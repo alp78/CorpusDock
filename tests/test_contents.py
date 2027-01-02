@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+import zipfile
 
 from pypdf import PdfWriter
 from pypdf.generic import DecodedStreamObject, DictionaryObject, Fit, NameObject
@@ -360,6 +361,45 @@ def test_a_long_table_opens_one_part_at_a_time(
     assert reader.contents(source, inside="2.1").splitlines()[-1].startswith(
         "  1.2 Large clamps (1)"
     )
+
+
+def test_a_word_file_is_listed_by_its_marked_headings(tmp_path: Path) -> None:
+    def paragraph(text: str, style: str = "") -> str:
+        mark = f'<w:pPr><w:pStyle w:val="{style}"/></w:pPr>' if style else ""
+        return f"<w:p>{mark}<w:r><w:t>{text}</w:t></w:r></w:p>"
+
+    body = "".join(
+        [
+            paragraph("Clamps", "Heading1"),
+            paragraph(_sentence("iron clamp")),
+            paragraph("Small clamps", "Heading2"),
+            paragraph(_sentence("small clamp")),
+            paragraph("Glue", "Heading1"),
+            paragraph(_sentence("glue pot")),
+        ]
+    )
+    mirror, project = tmp_path / "input", tmp_path / "project"
+    mirror.mkdir()
+    with zipfile.ZipFile(mirror / "workshop.docx", "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            '<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/'
+            f'2006/main"><w:body>{body}</w:body></w:document>',
+        )
+    ManifestStore(project).initialize()
+    config = configure_input_mirror(project, mirror, sentence_processor="rule")
+    synchronize_input_mirror(project, config)
+    reader, source = _reader(project)
+
+    listing = reader.contents(source).split("\n\n", 1)[1].splitlines()
+
+    assert [line.split(" (")[0] for line in listing] == [
+        "Clamps",
+        "  Small clamps",
+        "Glue",
+    ]
+    small = reader.section(listing[1].split("[")[1].rstrip("]"))
+    assert "small clamp is" in small and "iron clamp" not in small
 
 
 def test_a_section_is_read_whole_and_in_parts(
