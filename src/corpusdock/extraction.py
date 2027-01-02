@@ -23,6 +23,14 @@ from xml.etree import ElementTree as ET
 from pypdf import PdfReader
 
 from corpusdock import __version__
+from corpusdock.contents import (
+    CONTENTS_KEY,
+    ContentsEntry,
+    clean_title,
+    nested_titles,
+    sections_from,
+    title_offset,
+)
 from corpusdock.contracts import CitationLocator
 from corpusdock.manifest import (
     STATE_DIRECTORY_NAME,
@@ -36,9 +44,9 @@ from corpusdock.mobi_huffcdic import HuffCdicDecoder, HuffCdicError
 EXTRACTION_SCHEMA_VERSION = 2
 PARSER_ALGORITHM_VERSIONS = {
     "docx": 1,
-    "epub": 2,
+    "epub": 3,
     "mobi": 1,
-    "pdf": 1,
+    "pdf": 2,
     "txt": 1,
 }
 LEGACY_PARSER_ALGORITHM_VERSION = 1
@@ -157,6 +165,16 @@ class _ParserResult:
     warnings: tuple[str, ...]
     metadata: dict[str, Any]
     status: ExtractionStatus
+
+
+@dataclass(frozen=True, slots=True)
+class _TableLink:
+    """One line of an EPUB's table of contents."""
+
+    item_path: str
+    anchor: str
+    level: int
+    title: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -592,6 +610,7 @@ def _extract_pdf(
         warnings.append("pdf_empty: No PDF pages were available for extraction.")
     parser_name = "pypdf"
     parser_version = _parser_identity("pdf")[1]
+    contents = sections_from(_pdf_contents(reader, anchors), len(text))
     return _ParserResult(
         parser_name=parser_name,
         parser_version=parser_version,
@@ -603,9 +622,68 @@ def _extract_pdf(
             "pages_with_text": len(page_texts) - len(empty_pages),
             "native_text_pages": native_text_pages,
             "empty_pages": empty_pages,
+            CONTENTS_KEY: [section.to_dict() for section in contents],
         },
         status=status,
     )
+
+
+def _pdf_contents(
+    reader: PdfReader, anchors: tuple[SourceAnchor, ...]
+) -> list[ContentsEntry]:
+    """Read a PDF's bookmarks and find each title in the text of the page it points to."""
+
+    bookmarks: list[tuple[int, str, int, float | None]] = []
+
+    def collect(items: Iterable[Any], level: int) -> None:
+        for item in items:
+            if isinstance(item, list):
+                collect(item, level + 1)
+                continue
+            try:
+                page_index = reader.get_destination_page_number(item)
+            except Exception:
+                continue
+            title = clean_title(item.title)
+            if title and page_index is not None and 0 <= page_index < len(anchors):
+                height = _bookmark_height(reader, item, page_index)
+                bookmarks.append((level, title, page_index, height))
+
+    try:
+        collect(reader.outline, 0)
+    except Exception:
+        # Damaged bookmarks cost the titles, never the text.
+        return []
+
+    entries: list[ContentsEntry] = []
+    reached: dict[int, int] = {}
+    titles = nested_titles((level, title) for level, title, _, _ in bookmarks)
+    for path, (_, title, page_index, height) in zip(titles, bookmarks, strict=True):
+        page = anchors[page_index]
+        # A title found nowhere starts where the one before it does, or at the top.
+        offset = title_offset(
+            page.text, title, after=reached.get(page_index, 0), height=height
+        )
+        if offset is not None:
+            reached[page_index] = offset
+        entries.append(
+            ContentsEntry(
+                path, (page.locator.start_offset or 0) + reached.get(page_index, 0)
+            )
+        )
+    return entries
+
+
+def _bookmark_height(reader: PdfReader, item: Any, page_index: int) -> float | None:
+    """Return how far down its page a bookmark points, or None when it does not say."""
+
+    try:
+        box = reader.pages[page_index].mediabox
+        height = 1 - (float(item.top) - float(box.bottom)) / float(box.height)
+    except (ArithmeticError, AttributeError, TypeError, ValueError):
+        return None
+    # Many bookmarks name the page and not the place, and then point to its very edge.
+    return height if 0.02 <= height <= 0.98 else None
 
 
 def _extract_epub(source: SourceRecord, path: Path) -> _ParserResult:
@@ -615,8 +693,10 @@ def _extract_epub(source: SourceRecord, path: Path) -> _ParserResult:
         package_directory = str(PurePosixPath(rootfile).parent)
         manifest_items = _epub_manifest_items(package)
         spine = _epub_spine(package)
-        contents = _epub_contents(archive, package, package_directory)
+        contents, table = _epub_contents(archive, package, package_directory)
         contents_title: str | None = None
+        # Which block of the whole book each place named by the table stands at.
+        places: dict[tuple[str, str], int] = {}
         title = _first_element_text(package, "title")
         encryption_metadata = "META-INF/encryption.xml" in archive.namelist()
 
@@ -645,9 +725,12 @@ def _extract_epub(source: SourceRecord, path: Path) -> _ParserResult:
                 warnings.append(f"{error.code}: {error}")
                 coverage_complete = False
                 continue
-            blocks, decode_warnings = _parse_html_blocks(
+            blocks, decode_warnings, positions = _parse_html_blocks(
                 item_bytes, contents.get(item_path), contents_title
             )
+            places.setdefault((item_path, ""), len(drafts))
+            for anchor, position in positions.items():
+                places.setdefault((item_path, anchor), len(drafts) + position)
             contents_title = _last_contents_title(
                 contents.get(item_path), contents_title
             )
@@ -685,6 +768,7 @@ def _extract_epub(source: SourceRecord, path: Path) -> _ParserResult:
                 )
 
     text, anchors = _assemble_anchors(source, drafts)
+    sections = sections_from(_epub_entries(table, places, anchors), len(text))
     if encryption_metadata:
         warnings.append(
             "epub_encryption_metadata_present: Readable content was extracted without decryption; "
@@ -708,9 +792,31 @@ def _extract_epub(source: SourceRecord, path: Path) -> _ParserResult:
             "processed_spine_item_count": processed_items,
             "empty_spine_item_count": empty_items,
             "encryption_metadata_present": encryption_metadata,
+            CONTENTS_KEY: [section.to_dict() for section in sections],
         },
         status=status,
     )
+
+
+def _epub_entries(
+    table: list[_TableLink],
+    places: dict[tuple[str, str], int],
+    anchors: tuple[SourceAnchor, ...],
+) -> list[ContentsEntry]:
+    """Place each title of the table at the block its link points to."""
+
+    entries: list[ContentsEntry] = []
+    titles = nested_titles((link.level, link.title) for link in table)
+    for path, link in zip(titles, table, strict=True):
+        # A link to a place that is not in its file still names the file.
+        block = places.get(
+            (link.item_path, link.anchor), places.get((link.item_path, ""))
+        )
+        if block is not None and block < len(anchors):
+            entries.append(
+                ContentsEntry(path, anchors[block].locator.start_offset or 0)
+            )
+    return entries
 
 
 def _extract_docx(source: SourceRecord, path: Path) -> _ParserResult:
@@ -847,7 +953,7 @@ def _extract_mobi(source: SourceRecord, path: Path) -> _ParserResult:
         )
 
     text, encoding, decode_warnings = _decode_mobi_text(raw_text, encoding_code)
-    blocks, html_warnings = _parse_html_blocks(text.encode("utf-8"))
+    blocks, html_warnings, _ = _parse_html_blocks(text.encode("utf-8"))
     if not blocks:
         blocks = tuple(
             _HtmlBlock(text=line, tag="p", heading=None)
@@ -1083,11 +1189,12 @@ def _epub_member(archive: zipfile.ZipFile, base_directory: str, href: str) -> st
 
 def _epub_contents(
     archive: zipfile.ZipFile, package: ET.Element, package_directory: str
-) -> dict[str, dict[str, str]]:
-    """Return the book's own table of contents: file, then anchor, then title.
+) -> tuple[dict[str, dict[str, str]], list[_TableLink]]:
+    """Return the book's own table of contents, by place and in its own order.
 
-    The anchor "" stands for the start of a file. Many converted books mark their
-    headings by style alone, and this table is then the only place that names them.
+    By place means file, then anchor, then title. The anchor "" stands for the start of a
+    file. Many converted books mark their headings by style alone, and this table is then
+    the only place that names them.
     """
 
     navigation: str | None = None
@@ -1109,7 +1216,8 @@ def _epub_contents(
             # A broken table of contents costs the titles, never the text.
             continue
         contents: dict[str, dict[str, str]] = {}
-        for target, title in links:
+        table: list[_TableLink] = []
+        for target, title, level in links:
             file_part, _, anchor = target.partition("#")
             try:
                 item_path = (
@@ -1120,32 +1228,38 @@ def _epub_contents(
             except ExtractionError:
                 continue
             contents.setdefault(item_path, {}).setdefault(unquote(anchor), title)
+            table.append(
+                _TableLink(item_path, unquote(anchor), level, clean_title(title))
+            )
         if contents:
-            return contents
-    return {}
+            return contents, [link for link in table if link.title]
+    return {}, []
 
 
-def _navigation_links(payload: bytes) -> list[tuple[str, str]]:
+def _navigation_links(payload: bytes) -> list[tuple[str, str, int]]:
     parser = _NavigationParser()
     parser.feed(_decode_markup(payload)[0])
     parser.close()
     return parser.links
 
 
-def _ncx_links(payload: bytes) -> list[tuple[str, str]]:
-    links: list[tuple[str, str]] = []
-    for point in ET.fromstring(payload).iter():
-        if _local_name(point.tag) != "navPoint":
-            continue
-        title = target = None
-        for child in point:
-            name = _local_name(child.tag)
-            if name == "navLabel":
-                title = " ".join("".join(child.itertext()).split())
-            elif name == "content":
-                target = child.attrib.get("src")
-        if title and target:
-            links.append((target, title))
+def _ncx_links(payload: bytes) -> list[tuple[str, str, int]]:
+    links: list[tuple[str, str, int]] = []
+    open_points = [(ET.fromstring(payload), -1)]
+    while open_points:
+        element, level = open_points.pop()
+        if _local_name(element.tag) == "navPoint":
+            level += 1
+            title = target = None
+            for child in element:
+                name = _local_name(child.tag)
+                if name == "navLabel":
+                    title = " ".join("".join(child.itertext()).split())
+                elif name == "content":
+                    target = child.attrib.get("src")
+            if title and target:
+                links.append((target, title, level))
+        open_points.extend((child, level) for child in reversed(element))
     return links
 
 
@@ -1200,7 +1314,9 @@ def _parse_html_blocks(
     payload: bytes,
     contents: dict[str, str] | None = None,
     contents_title: str | None = None,
-) -> tuple[tuple[_HtmlBlock, ...], tuple[str, ...]]:
+) -> tuple[tuple[_HtmlBlock, ...], tuple[str, ...], dict[str, int]]:
+    """Return the blocks, any warnings, and the block at each place the table names."""
+
     text, encoding, warnings = _decode_markup(payload)
     parser = _HtmlBlockParser(contents or {}, contents_title)
     parser.feed(text)
@@ -1208,7 +1324,7 @@ def _parse_html_blocks(
     result_warnings = list(warnings)
     if encoding != "utf-8":
         result_warnings.append(f"markup_encoding: Decoded markup as {encoding}.")
-    return tuple(parser.blocks), tuple(result_warnings)
+    return tuple(parser.blocks), tuple(result_warnings), parser.positions
 
 
 def _decode_markup(payload: bytes) -> tuple[str, str, tuple[str, ...]]:
@@ -1251,6 +1367,7 @@ class _HtmlBlockParser(HTMLParser):
         # Titles from the book's table of contents, used until a real heading appears.
         self._contents = contents or {}
         self._contents_title = self._contents.get("", contents_title)
+        self.positions: dict[str, int] = {}
         self._open_tags: list[str] = []
         self._body_depth = 0
         self._seen_body = False
@@ -1265,6 +1382,7 @@ class _HtmlBlockParser(HTMLParser):
         for name, value in attrs:
             if name in {"id", "name"} and value and value in self._contents:
                 self._contents_title = self._contents[value]
+                self.positions.setdefault(value, len(self.blocks))
         normalized_tag = tag.lower()
         self._open_tags.append(normalized_tag)
         if normalized_tag == "body":
@@ -1347,8 +1465,9 @@ class _NavigationParser(HTMLParser):
 
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
-        self.links: list[tuple[str, str]] = []
+        self.links: list[tuple[str, str, int]] = []
         self._navs: list[bool] = []
+        self._lists = 0
         self._target: str | None = None
         self._title: list[str] = []
 
@@ -1357,6 +1476,9 @@ class _NavigationParser(HTMLParser):
         if tag == "nav":
             kind = (values.get("epub:type") or "toc").split()
             self._navs.append("toc" in kind)
+            self._lists = 0
+        elif tag in {"ol", "ul"}:
+            self._lists += 1
         elif tag == "a" and self._navs and self._navs[-1] and values.get("href"):
             self._target = values["href"]
             self._title = []
@@ -1364,10 +1486,12 @@ class _NavigationParser(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         if tag == "nav" and self._navs:
             self._navs.pop()
+        elif tag in {"ol", "ul"}:
+            self._lists -= 1
         elif tag == "a" and self._target is not None:
             title = " ".join("".join(self._title).split())
             if title:
-                self.links.append((self._target, title))
+                self.links.append((self._target, title, max(0, self._lists - 1)))
             self._target = None
 
     def handle_data(self, data: str) -> None:

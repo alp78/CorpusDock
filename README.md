@@ -142,7 +142,7 @@ claude mcp add my-library --scope user -- /path/to/CorpusDock/.venv/bin/corpusdo
 
 On Windows, the program is `C:\path\to\CorpusDock\.venv\Scripts\corpusdock.exe`.
 
-Then ask your assistant a question and tell it to use `my-library`. The assistant can search, read and verify. It cannot change your documents. [Serve a corpus to an MCP client](#serve-a-corpus-to-an-mcp-client) lists the tools it receives.
+Then ask your assistant a question and tell it to use `my-library`. The assistant can search your books, open their chapters and check a quotation. It cannot change your documents. [Serve a corpus to an MCP client](#serve-a-corpus-to-an-mcp-client) lists the tools it receives.
 
 ## Model roles
 
@@ -367,9 +367,16 @@ corpusdock sync ./documents --sentence-device mps
 
 The device is recorded with each chunk artifact but is not part of its identity, so chunks made on one device are reused on another.
 
-## Places in EPUB files
+## Chapters and sections
 
-An EPUB has no pages, so a passage is cited by the heading it stands under. Many converted books mark their headings by style alone. For those, and for text before the first marked heading, CorpusDock takes the title from the book's own table of contents, EPUB 3 navigation or NCX. A passage that no title covers is cited as `section 12, paragraph 40`, which is a position in the file and not a page. Passages end at these headings, as at marked ones.
+A passage is cited by its chapter and section where the book carries a table of contents. For a PDF these are its bookmarks, and for an EPUB its navigation, EPUB 3 or NCX:
+
+- A PDF passage is cited as `p. 12, 3 Site access > 3.2 Night access`. CorpusDock looks for each title in the text of the page its bookmark points to, so a section that starts halfway down a page gets only the passages below its title.
+- An EPUB has no pages. Its passages are cited by chapter and by the heading they stand under, such as `3 Site access > Summary`. Many converted books mark their headings by style alone. Their titles then come from the table of contents, and passages end at them as at marked headings. A passage that no title covers is cited as `section 12, paragraph 40`, which is a position in the file and not a page.
+
+A passage that reaches over two sections is named after the one that holds most of it. Some files list only their cover and copyright page. An entry that would cover more than half of a book therefore names nothing, and those pages are cited by number alone.
+
+Titles of a PDF never decide where a passage ends. An existing corpus gains them at its next `sync`, without a sentence model and without new embeddings: passages keep their IDs, and `corpusdock embed` reuses every vector.
 
 ## Ingestion contract
 
@@ -386,7 +393,7 @@ corpusdock sync ./documents
 corpusdock sync ./documents --configure-only
 ```
 
-`sync` recursively hashes the directory, makes the manifest match its current contents, processes only missing or stale extraction/chunk artifacts, and atomically refreshes the exact index. Identical bytes have one content-derived source ID, so a rename updates path provenance without extracting or chunking the book again. New or changed bytes enter the queue; removing the last copy of a source from the directory prunes its extraction, chunks, semantic vector cache, and derived analysis records. An empty configured directory intentionally produces an empty corpus. Application upgrades alone do not invalidate extraction or chunks: rebuilds are tied to their schema and algorithm revisions, source bytes, parser or sentence-processor dependencies, sentence model, and chunking settings.
+`sync` recursively hashes the directory, makes the manifest match its current contents, processes only missing or stale extraction/chunk artifacts, and atomically refreshes the exact index. Identical bytes have one content-derived source ID, so a rename updates path provenance without extracting or chunking the book again. New or changed bytes enter the queue; removing the last copy of a source from the directory prunes its extraction, chunks, semantic vector cache, and derived analysis records. An empty configured directory intentionally produces an empty corpus. Application upgrades alone do not invalidate extraction or chunks: rebuilds are tied to their schema and algorithm revisions, source bytes, parser or sentence-processor dependencies, sentence model, and chunking settings. When a book is extracted again and its text and anchors come out the same, its chunks are kept.
 
 The configuration is stored in ignored `.corpusdock/pipeline.json`. After either `sync` form configures an input, every `corpusdock analyze` resume scans that input before loading the local AI model:
 
@@ -522,7 +529,7 @@ claude mcp add my-library --scope user -- \
 
 **`search`**
 
-- Returns ranked passages with their book, page or section, and exact text
+- Returns ranked passages, each with its exact text and its place in the book
 - Is semantic by default, hybrid or lexical on request
 - Takes up to eight other phrasings of a question and returns one merged list
 - Reranks its results when the server was started with `--rerank`
@@ -534,6 +541,15 @@ claude mcp add my-library --scope user -- \
 **`sources`**
 
 - Lists the documents in the corpus and the number of passages in each
+
+**`contents`**
+
+- Lists the chapters and sections of one book, each with its number of passages
+- Shows the upper levels of a long table first, and opens one branch of it on request
+
+**`section`**
+
+- Returns the whole section that a passage stands in, in parts of twelve passages
 
 **`verify`**
 

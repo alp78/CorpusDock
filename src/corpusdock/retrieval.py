@@ -24,6 +24,14 @@ from corpusdock.chunking import (
     chunk_artifact_path_for,
     chunk_id_for,
 )
+from corpusdock.contents import (
+    CONTENTS_KEY,
+    Section,
+    clean_title,
+    place_in,
+    section_of,
+    sections_from_metadata,
+)
 from corpusdock.contracts import CitationLocator, EvidenceResult, SourceCoverage
 from corpusdock.extraction import EXTRACTION_SCHEMA_VERSION, artifact_path_for
 from corpusdock.manifest import (
@@ -441,6 +449,28 @@ class SQLiteSearchBackend:
             ),
         )
 
+    def contents(self, source_id: str) -> tuple[Section, ...]:
+        """Return the sections of one source, from its own table of contents."""
+
+        try:
+            with closing(self._connect()) as connection:
+                metadata = _read_index_metadata(connection)
+                _assert_index_current(connection, self.project_root, metadata)
+                row = connection.execute(
+                    "SELECT extraction_metadata_json FROM sources WHERE source_id = ?",
+                    (source_id,),
+                ).fetchone()
+        except sqlite3.DatabaseError as error:
+            raise RetrievalError(
+                "index_read_failed",
+                f"Could not read the local search index: {error}. Rebuild it with 'corpusdock index'.",
+            ) from error
+        stored = json.loads(row["extraction_metadata_json"]) if row else {}
+        contents = stored.get(CONTENTS_KEY) or []
+        return sections_from_metadata(
+            stored, contents[-1]["end_offset"] if contents else 0
+        )
+
     def corpus_snapshot(self) -> SearchCorpusSnapshot:
         """Return validated exact evidence for a local derived retriever."""
 
@@ -836,6 +866,12 @@ def _validate_artifacts(
     warnings = _string_tuple(
         extraction.get("warnings"), "extraction warnings", source.source_id
     )
+    try:
+        sections = sections_from_metadata(metadata, len(text))
+    except ValueError as error:
+        raise RetrievalError(
+            "extraction_contents_invalid", f"Source '{source.source_id}': {error}"
+        ) from error
 
     raw_anchors = extraction.get("anchors")
     if not isinstance(raw_anchors, list):
@@ -1011,6 +1047,7 @@ def _validate_artifacts(
                 "chunk_locator_range_invalid",
                 f"Chunk '{chunk_id}' locators do not match the clamped anchor ranges.",
             )
+        locators = _named_places(locators, section_of(sections, start, end))
         sentence_count = _required_integer(raw_chunk, "sentence_count", minimum=1)
         lexical_token_count = _required_integer(
             raw_chunk, "lexical_token_count", minimum=0
@@ -1341,6 +1378,36 @@ def _evidence_from_row(row: sqlite3.Row) -> EvidenceResult:
         locators=locators,
         source_coverage=coverage,
     )
+
+
+def _named_places(
+    locators: tuple[CitationLocator, ...], section: Section | None
+) -> tuple[CitationLocator, ...]:
+    """Add the chapter and section of the book's table of contents to a passage's place.
+
+    A PDF page gains both. An EPUB passage keeps the heading it stands under and gains
+    the chapter, since headings such as "Summary" return in every one.
+    """
+
+    if section is None or section.chapter is None:
+        return locators
+    named = []
+    for locator in locators:
+        paged = locator.locator_type == "pdf_page"
+        if not paged and (locator.locator_type != "epub_spine" or not locator.heading):
+            named.append(locator)
+            continue
+        heading = section.heading if paged else locator.heading
+        place = place_in(section.chapter, clean_title(heading))
+        named.append(
+            replace(
+                locator,
+                label=f"{locator.label}, {place}" if paged else str(place),
+                chapter=section.chapter,
+                heading=heading,
+            )
+        )
+    return tuple(named)
 
 
 def _range_locator(

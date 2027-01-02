@@ -294,8 +294,8 @@ def test_pdf_missing_text_is_reported_and_never_inferred(tmp_path: Path) -> None
 _CONTENTS_NAV = """<html xmlns="http://www.w3.org/1999/xhtml" xmlns:epub="http://www.idpf.org/2007/ops"><body>
 <nav epub:type="landmarks"><ol><li><a href="part-one.html">Start reading</a></li></ol></nav>
 <nav epub:type="toc"><ol>
-<li><a href="part-one.html">1 Patterns</a></li>
-<li><a href="part-one.html#pos20">1.1 Workflow <i>Patterns</i></a></li>
+<li><a href="part-one.html">1 Patterns</a>
+<ol><li><a href="part-one.html#pos20">1.1 Workflow <i>Patterns</i></a></li></ol></li>
 <li><a href="part%20three.html#pos30">2 Evaluation</a></li>
 </ol></nav></body></html>"""
 _CONTENTS_NCX = """<ncx xmlns="http://www.daisy.org/z3986/2005/ncx/"><navMap>
@@ -361,6 +361,19 @@ def test_epub_without_marked_headings_takes_them_from_its_table_of_contents(
         ("Text under it.", "A marked heading"),
     ]
     assert artifact.anchors[3].locator.label == "1.1 Workflow Patterns"
+    starts = {anchor.text: anchor.locator.start_offset for anchor in artifact.anchors}
+    assert artifact.metadata["contents"] == [
+        {
+            "titles": titles,
+            "start_offset": starts[first],
+            "end_offset": starts[after] if after else len(artifact.text),
+        }
+        for titles, first, after in [
+            (["1 Patterns"], "1 Patterns", "1.1 Workflow Patterns"),
+            (["1 Patterns", "1.1 Workflow Patterns"], "1.1 Workflow Patterns", "2 Evaluation"),
+            (["2 Evaluation"], "2 Evaluation", None),
+        ]
+    ]
 
 
 @pytest.mark.parametrize("contents", [None, "broken"])

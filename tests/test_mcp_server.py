@@ -428,12 +428,20 @@ def test_server_lists_what_the_corpus_can_do(corpus: tuple[Path, Path]) -> None:
 
     names, instructions = asyncio.run(_describe(server))
     # No analysis run exists, so the graph tool has nothing to answer from.
-    assert names == {"search", "read", "sources", "verify"}
+    assert names == {"search", "read", "sources", "contents", "section", "verify"}
     assert "- harbor" in instructions and "- sky" in instructions
 
     result = _call(server, "search", {"query": "crane", "retrieval": "lexical"})
     assert not result.is_error
     assert "Harbor note" in result.content[0].text
+    source = _call(server, "sources", {}).content[0].text.split()[0]
+    for tool, arguments in (
+        ("contents", {"source": source}),
+        ("section", {"evidence_id": _first_id(result.content[0].text)}),
+    ):
+        without_titles = _call(server, tool, arguments)
+        assert without_titles.is_error
+        assert "carries no table of contents" in without_titles.content[0].text
     refused = _call(server, "search", {"query": "crane", "limit": 50})
     assert refused.is_error
     assert "between 1 and 20" in refused.content[0].text
@@ -458,7 +466,7 @@ def test_concepts_are_found_with_their_counts_and_passages(
     # A corpus with a graph offers the tool, and the tool answers.
     server = build_server(reader, name="fixture")
     names, _ = asyncio.run(_describe(server))
-    assert names == {"search", "read", "sources", "verify", "concepts"}
+    assert {"search", "read", "concepts"} <= names
     result = _call(server, "concepts", {"query": "telescope"})
     assert not result.is_error
     assert result.content[0].text.startswith(

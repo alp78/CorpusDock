@@ -268,6 +268,7 @@ def synchronize_input_mirror(
             progress("ingest", ordinal - 1, len(sources))
         source_path = _available_source_path(source)
         extraction = _load_extraction_for_reuse(root, source.source_id)
+        previous = extraction
         extraction_rebuilt = not extraction_artifact_is_current(extraction, source)
         if extraction_rebuilt:
             artifact = extract_source(source, source_path)
@@ -288,7 +289,10 @@ def synchronize_input_mirror(
         if extraction.get("status") == "failed":
             failed_sources += 1
         chunks = _load_chunks_for_reuse(root, source.source_id)
-        chunks_current = not extraction_rebuilt and chunk_artifact_is_current(
+        # A parser that learned to read more about a file, such as its table of contents,
+        # leaves the chunks as they are when the text and its anchors came out the same.
+        text_kept = not extraction_rebuilt or _same_text(previous, extraction)
+        chunks_current = text_kept and chunk_artifact_is_current(
             chunks,
             source,
             sentence_processor_name=processor_name,
@@ -387,6 +391,13 @@ def _load_extraction_for_reuse(root: Path, source_id: str) -> dict[str, Any] | N
         return load_extraction_artifact(root, source_id)
     except ExtractionError:
         return None
+
+
+def _same_text(previous: dict[str, Any] | None, current: dict[str, Any]) -> bool:
+    return previous is not None and all(
+        previous.get(field) == current.get(field)
+        for field in ("source_sha256", "status", "text", "anchors")
+    )
 
 
 def _load_chunks_for_reuse(root: Path, source_id: str) -> dict[str, Any] | None:
