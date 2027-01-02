@@ -4,16 +4,17 @@ An embedding compares a question and a passage that were each reduced to one vec
 reranker reads the two together. That is too slow for a whole corpus and quick for fifty
 candidates, so it reorders what another search found and never finds anything itself.
 
-On 105 questions over two private corpora a passage with the full answer was in the first
-six results for 90 % by meaning alone and for 97 % with four extra phrasings and the
-reranker. It does not tell useful passages from others well enough to filter a list of
-hundreds.
+On 105 questions over two private corpora a passage with the full answer stood first for
+86 % with four extra phrasings and the default reranker, and for 65 % without it. Six
+rerankers were compared there on the same candidates; the README shows the figures. The
+one tried on hundreds of candidates did not tell useful passages from others well enough
+to filter them.
 """
 
 from __future__ import annotations
 
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import json
 from pathlib import Path
 from threading import Lock
@@ -27,10 +28,9 @@ from corpusdock.embeddings import (
     _reject_custom_model_code,
     _resolve_model,
 )
-from corpusdock.hybrid import fuse_rankings
 
 
-DEFAULT_RERANKER_MODEL = "Qwen/Qwen3-Reranker-0.6B"
+DEFAULT_RERANKER_MODEL = "Yuanbao-Search/Yuanbao-Reranker-0.6B"
 # More candidates cost time in proportion and were not measured to help.
 DEFAULT_RERANK_CANDIDATES = 50
 
@@ -79,9 +79,13 @@ class CrossEncoderRerankProvider:
         answers = _answer_tokens(path)
         use_mlx = answers is not None and mlx_supports(path, device)
         try:
+            write = _prompt_writer(path) if use_mlx else None
+            # A template that leaves out the question or the passage is one this code does
+            # not know how to fill in. The reference runtime does.
+            use_mlx = write is not None and _prompt_holds_both(write)
             self._score: Callable[[str, Sequence[str]], Sequence[float]] = (
-                _mlx_scorer(path, *answers)
-                if use_mlx and answers is not None
+                _mlx_scorer(path, write, *answers)
+                if use_mlx and write is not None and answers is not None
                 else _cross_encoder_scorer(path, device, batch_size)
             )
         except Exception as error:
@@ -116,10 +120,10 @@ def rerank(
     *,
     limit: int,
 ) -> tuple[EvidenceResult, ...]:
-    """Reorder candidates by the mean of both opinions, the first search's and the reader's.
+    """Reorder candidates by the reranker's scores. Equal scores keep the first order.
 
-    The two rankings are fused by rank. That did better than the reranker's order alone,
-    because each corrects some of the other's mistakes.
+    The order of the first search is not mixed in. With the newer rerankers that lowered
+    the quality of the ranking on 105 questions: 80.5 by nDCG alone, 78.6 when fused.
     """
 
     scores = reranker.scores(question, [item.excerpt for item in candidates])
@@ -128,13 +132,10 @@ def rerank(
             "reranker_scores_invalid",
             f"The reranker returned {len(scores)} scores for {len(candidates)} passages.",
         )
-    by_reader = [
-        candidates[index]
-        for index in sorted(
-            range(len(candidates)), key=lambda index: (-scores[index], index)
-        )
-    ]
-    return fuse_rankings([list(candidates), by_reader], [1.0, 1.0], limit=limit)
+    order = sorted(range(len(candidates)), key=lambda index: (-scores[index], index))
+    return tuple(
+        replace(candidates[index], score=float(scores[index])) for index in order[:limit]
+    )
 
 
 def _cross_encoder_scorer(
@@ -153,30 +154,50 @@ def _cross_encoder_scorer(
     )
 
 
+def _prompt_writer(path: Path) -> Callable[[str, str], str]:
+    """Write a question and a passage the way the model was trained to read them.
+
+    The model's own template does it, so a question is never confused with the
+    instruction or with the passage. Some models keep that template under a name.
+    """
+
+    from transformers import AutoTokenizer
+
+    tokenizer = AutoTokenizer.from_pretrained(str(path), local_files_only=True)
+    prompt, name = _default_prompt(path), _template_name(path)
+
+    def write(question: str, text: str) -> str:
+        return str(
+            tokenizer.apply_chat_template(
+                [
+                    *([{"role": "system", "content": prompt}] if prompt else []),
+                    {"role": "query", "content": question},
+                    {"role": "document", "content": text},
+                ],
+                tokenize=False,
+                **({"chat_template": name} if name else {}),
+            )
+        )
+
+    return write
+
+
+def _prompt_holds_both(write: Callable[[str, str], str]) -> bool:
+    written = write("QUESTION-PROBE", "PASSAGE-PROBE")
+    return "QUESTION-PROBE" in written and "PASSAGE-PROBE" in written
+
+
 def _mlx_scorer(
-    path: Path, true_token: int, false_token: int
+    path: Path, write: Callable[[str, str], str], true_token: int, false_token: int
 ) -> Callable[[str, Sequence[str]], Sequence[float]]:
     from transformers import AutoTokenizer
 
     tokenizer = AutoTokenizer.from_pretrained(str(path), local_files_only=True)
     encoder = MLXQwen3Encoder(path)
-    prompt = _default_prompt(path)
 
     def score(question: str, texts: Sequence[str]) -> Any:
-        # The model's own template writes the question, so a question is never confused
-        # with the instruction or with the passage.
         sequences = [
-            tokenizer(
-                tokenizer.apply_chat_template(
-                    [
-                        *([{"role": "system", "content": prompt}] if prompt else []),
-                        {"role": "query", "content": question},
-                        {"role": "document", "content": text},
-                    ],
-                    tokenize=False,
-                ),
-                add_special_tokens=False,
-            )["input_ids"]
+            tokenizer(write(question, text), add_special_tokens=False)["input_ids"]
             for text in texts
         ]
         return encoder.logit_differences(sequences, true_token, false_token)
@@ -192,6 +213,19 @@ def _answer_tokens(path: Path) -> tuple[int, int] | None:
             (path / "1_LogitScore" / "config.json").read_text(encoding="utf-8")
         )
         return int(config["true_token_id"]), int(config["false_token_id"])
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
+
+
+def _template_name(path: Path) -> str | None:
+    """Return the name of the template for pairs, when it is not the model's ordinary one."""
+
+    try:
+        config = json.loads(
+            (path / "sentence_bert_config.json").read_text(encoding="utf-8")
+        )
+        name = config["processing_kwargs"]["chat_template"]["chat_template"]
+        return name if isinstance(name, str) else None
     except (OSError, ValueError, KeyError, TypeError):
         return None
 

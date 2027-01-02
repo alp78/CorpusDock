@@ -8,7 +8,13 @@ import pytest
 from corpusdock.contracts import CitationLocator, EvidenceResult
 from corpusdock.embeddings import EmbeddingError
 from corpusdock.hybrid import fuse_rankings
-from corpusdock.reranking import _answer_tokens, _default_prompt, rerank
+from corpusdock.reranking import (
+    _answer_tokens,
+    _default_prompt,
+    _prompt_holds_both,
+    _template_name,
+    rerank,
+)
 
 
 def _evidence(token: str) -> EvidenceResult:
@@ -49,16 +55,16 @@ def _order(results: tuple[EvidenceResult, ...]) -> str:
     return "".join(result.excerpt for result in results)
 
 
-def test_reranker_lifts_a_passage_without_overruling_the_search_entirely() -> None:
+def test_reranker_decides_the_order_and_ties_keep_the_order_of_the_search() -> None:
     candidates = [_evidence(token) for token in "abcd"]
-    reader = _Reader({"a": 0.9, "b": 0.1, "c": 0.2, "d": 0.8})
+    reader = _Reader({"a": 0.2, "b": -1.5, "c": 0.2, "d": 0.8})
 
     results = rerank("the question", candidates, reader, limit=3)
 
-    # By search: a b c d. By the reader: a d c b. Both put "a" first.
-    assert _order(results) == "abd"
+    assert _order(results) == "dac"
     assert reader.questions == ["the question"]
-    assert results[0].excerpt == "a" and results[0].score == round(2 / 61, 12)
+    assert [result.score for result in results] == [0.8, 0.2, 0.2]
+    assert candidates[0].score == 0.5  # The candidates themselves are left as they were.
 
 
 def test_reranker_that_loses_passages_is_refused() -> None:
@@ -91,3 +97,21 @@ def test_model_files_name_the_answer_tokens_and_the_instruction(tmp_path: Path) 
 
     assert _answer_tokens(tmp_path) == (7, 9)
     assert _default_prompt(tmp_path) == "Judge."
+
+
+def test_a_model_may_keep_its_template_for_pairs_under_a_name(tmp_path: Path) -> None:
+    assert _template_name(tmp_path) is None
+    config = tmp_path / "sentence_bert_config.json"
+    config.write_text(json.dumps({"transformer_task": "text-generation"}), "utf-8")
+    assert _template_name(tmp_path) is None
+    config.write_text(
+        json.dumps({"processing_kwargs": {"chat_template": {"chat_template": "pairs"}}}),
+        "utf-8",
+    )
+    assert _template_name(tmp_path) == "pairs"
+
+
+def test_a_template_that_drops_the_passage_is_noticed() -> None:
+    assert _prompt_holds_both(lambda question, text: f"Q: {question} D: {text}")
+    assert not _prompt_holds_both(lambda question, text: f"Q: {question}")
+    assert not _prompt_holds_both(lambda question, text: "")

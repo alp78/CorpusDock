@@ -144,6 +144,130 @@ On Windows, the program is `C:\path\to\CorpusDock\.venv\Scripts\corpusdock.exe`.
 
 Then ask your assistant a question and tell it to use `my-library`. The assistant can search, read and verify. It cannot change your documents. [Serve a corpus to an MCP client](#serve-a-corpus-to-an-mcp-client) lists the tools it receives.
 
+## Model roles
+
+CorpusDock gives each AI model one job and a name for it. Four of them belong to CorpusDock and run on your computer. The fifth, the Brain, is the assistant you connect.
+
+| Role | Kind of model | Job | Needed for |
+|---|---|---|---|
+| [The Splitter](#the-splitter) | Sentence segmentation model | Finds where each sentence ends | Reading documents |
+| [The Seeker](#the-seeker) | Embedding model | Finds passages by their meaning | Search by meaning |
+| [The Judge](#the-judge) | Reranker | Puts the best answers first | Better order, with `--rerank` |
+| [The Cartographer](#the-cartographer) | Language model for information extraction | Draws the map of concepts | Concept graph, optional |
+| [The Brain](#the-brain) | Language model working as an agent | Asks, reads and answers | Answers in full sentences |
+
+```mermaid
+flowchart LR
+    subgraph P[Preparing the library]
+        D[Documents] --> S[The Splitter]
+        S --> T[(Passages)]
+        T --> K[The Seeker]
+        K --> V[(Vectors)]
+        T --> C[The Cartographer]
+        C --> G[(Concept graph)]
+    end
+    subgraph A[Answering a question]
+        B[The Brain] -->|question, put in several ways| K2[The Seeker]
+        K2 -->|best 50 passages| J[The Judge]
+        J -->|best passages first| B
+    end
+    V --> K2
+    G --> B
+```
+
+### The Splitter
+
+The Splitter is a sentence segmentation model: a transformer encoder specialised in token classification, which predicts at every point of a text whether a sentence ends there.
+
+- **In CorpusDock:** `sync` runs it over every document. Whole sentences are then grouped into passages of about 1,200 characters.
+- **Why it is needed:** a rule that looks for full stops fails on abbreviations, headings and text with missing punctuation. A passage cut in the middle of a sentence is hard to find and cannot be quoted.
+- **With the others:** every other model reads the passages it makes possible, so its mistakes would reach all of them.
+
+### The Seeker
+
+The Seeker is an embedding model, also called a bi-encoder: it turns a text into a vector, here 1,024 numbers, so that texts with the same meaning lie close together.
+
+- **In CorpusDock:** `embed` gives every passage its vector once. At search time only the question is embedded and compared with all the vectors. A search by words runs beside it and counts for less.
+- **Why it is needed:** it finds "Night access requires a written permit" for the question "after hours entry rules", where no word is shared.
+- **With the others:** it never reads a question and a passage together. That makes it fast over tens of thousands of passages but less precise about the order. It hands its best 50 to the Judge.
+
+### The Judge
+
+The Judge is a reranker, also called a cross-encoder: it reads the question and one passage together and scores how well the passage answers it.
+
+- **In CorpusDock:** with `--rerank`, it reads the first 50 results and decides their order.
+- **Why it is needed:** a vector keeps the subject of a passage and loses its details. On 105 test questions, a full answer stood first for 86 % with the Judge and for 65 % without it.
+- **With the others:** it can only order what the Seeker found. Reading a library of 40,000 passages would take it almost an hour for each question.
+
+### The Cartographer
+
+The Cartographer is a large language model used for structured information extraction: it reads a passage and fills in a fixed form instead of writing freely.
+
+- **In CorpusDock:** `analyze` has it note the concepts, claims and relations of each passage, each tied to the exact words that support it. `graph build` joins them into one map.
+- **Why it is needed:** a search answers one question. The map shows which concepts the documents share and how they relate, before you know what to ask. It is optional, and slow without an NVIDIA card.
+- **With the others:** it reads the Splitter's passages, and its map gives the Brain one more tool, `concepts`.
+
+### The Brain
+
+The Brain is a large language model working as an agent: it plans, calls tools and writes. It is not part of CorpusDock. Claude Code or any other assistant that speaks MCP can take the role.
+
+- **In CorpusDock:** it asks the questions, puts each one in several ways, reads the passages it gets back, and answers with the document and the page.
+- **Why it is needed:** the other models find and order text. None of them understands a request or writes an answer.
+- **With the others:** it sees only what the Seeker and the Judge hand to it, so its answers can be no better than their results. If it runs in the cloud, those passages go to its provider.
+
+### Recommended models
+
+| Role | Model | Download | Licence | Status |
+|---|---|---|---|---|
+| The Splitter | [`segment-any-text/sat-12l-sm`](https://huggingface.co/segment-any-text/sat-12l-sm) | 0.6 to 1.7 GB | MIT | Default |
+| The Seeker | [`Qwen/Qwen3-Embedding-0.6B`](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B) | 1.2 GB | Apache 2.0 | Default |
+| The Judge | [`Yuanbao-Search/Yuanbao-Reranker-0.6B`](https://huggingface.co/Yuanbao-Search/Yuanbao-Reranker-0.6B) | 1.2 GB | Apache 2.0 | Default of `--rerank` |
+| The Cartographer | [`Qwen/Qwen3.5-4B`](https://huggingface.co/Qwen/Qwen3.5-4B) | 9.3 GB | Apache 2.0 | Default of `analyze` |
+| The Brain | Your assistant, such as Claude | | | Your choice |
+
+- **The Splitter** was not compared here. Its makers score it highest of their models, 97.4 for English and 96.0 over many languages, and no newer model was found that claims to beat it ([their table](https://github.com/segment-any-text/wtpsplit)).
+- **The Seeker** has stronger rivals when it works alone. Once the Judge has read the results, they gain about one point at most. That does not repay embedding a whole library again.
+- **The Judge** was replaced in January 2027. Yuanbao-Reranker puts a full answer first for 86 % of the questions. Qwen3-Reranker, the earlier default, does so for 77 % at the same size and speed. Prism scores higher, with 89 % and a ranking quality of 84.5 against 80.5. It was not chosen because it takes about 7 seconds to read 50 passages, where Yuanbao-Reranker takes 4, and because it would need loading code of its own.
+- **The Cartographer** was chosen in an [earlier test](benchmarks/analysis-v1/README.md). NuExtract3, built on the same model for this kind of work, has not been tried here.
+
+### Comparison of the models tested
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/models-dark.svg">
+  <img alt="Bars comparing six rerankers and four embedding models on 105 questions. The values are in the tables below." src="assets/models-light.svg">
+</picture>
+
+**The Judge: rerankers**
+
+105 questions over two private book collections, the same 50 candidates for each model.
+
+| Model | Full answer first (share of questions) | Source passage in first six (share of questions) | Ranking quality (nDCG of the first six, 0 to 100) | Speed (passages a second, M2 Pro) |
+|---|---:|---:|---:|---:|
+| [Prism-Qwen3.5-Reranker-0.8B](https://huggingface.co/infgrad/Prism-Qwen3.5-Reranker-0.8B) | 89 % | 74 % | 84.5 | 7.5 |
+| [zoowork-instinct-reranker-0.8b](https://huggingface.co/srpone/zoowork-instinct-reranker-0.8b) | 85 % | 78 % | 81.5 | 10.2 |
+| **[Yuanbao-Reranker-0.6B](https://huggingface.co/Yuanbao-Search/Yuanbao-Reranker-0.6B)** | **86 %** | **78 %** | **80.5** | **12.5** |
+| [ettin-reranker-400m-v1](https://huggingface.co/cross-encoder/ettin-reranker-400m-v1) | 87 % | 70 % | 77.9 | 11.4 |
+| [Qwen3-Reranker-0.6B](https://huggingface.co/Qwen/Qwen3-Reranker-0.6B) | 77 % | 73 % | 74.8 | 12.3 |
+| [hs-rerank-1 (0.1B)](https://huggingface.co/hindsight-ai/hs-rerank-1) | 74 % | 67 % | 71.7 | 102.8 |
+| No reranker | 65 % | 60 % | 66.7 | – |
+
+**The Seeker: embedding models**
+
+The same questions over 15,371 passages of those collections.
+
+| Model | Ranking quality alone (question as asked, by meaning only) | Ranking quality with the Judge (question put in five ways) | Speed (passages a second, M2 Pro) |
+|---|---:|---:|---:|
+| [Nemotron-3-Embed-1B](https://huggingface.co/nvidia/Nemotron-3-Embed-1B-BF16) | 71.5 | 82.0 | 10.2 |
+| [Octen-Embedding-0.6B](https://huggingface.co/Octen/Octen-Embedding-0.6B) | 66.1 | 82.1 | 17.9 |
+| [opensearch-neural-embed-v1](https://huggingface.co/opensearch-project/opensearch-neural-embed-v1) | 65.6 | 80.7 | not measured |
+| **[Qwen3-Embedding-0.6B](https://huggingface.co/Qwen/Qwen3-Embedding-0.6B)** | **61.4** | **81.0** | **19.0** |
+
+- **Ranking quality (nDCG):** 100 means that the first six passages are the best six that any of the searches found, in the best order.
+- **Starting points:** the rerankers sort candidates found with each question put in five ways, by meaning and by words, in the whole collections. The embedding models were compared on a smaller part of them, and "alone" means the question as asked, by meaning only.
+- **Two forms of reranking:** for Qwen3-Reranker and hs-rerank-1, the figures are for their order combined with the order of the search, which suited them better. For the others, they are for the reranker's own order.
+- **Marks:** Claude Haiku graded how far each passage answers its question, without seeing which model had chosen it.
+- **Limits:** the collections are private books, so the test cannot be repeated from this repository. Differences of less than about two points of ranking quality may be chance.
+
 ## Where your data goes
 
 **Your files, the index and the models**
@@ -327,14 +451,14 @@ uv sync --extra local-models-mps --extra semantic --extra mlx
 
 ### Local reranking
 
-`--rerank` lets a second local model, `Qwen/Qwen3-Reranker-0.6B`, read the first 50 results together with the question. Its order and the order of the search are fused by rank. The model takes 1.2 GB and is fetched only with `--allow-model-download`:
+`--rerank` lets a second local model, `Yuanbao-Search/Yuanbao-Reranker-0.6B`, read the first 50 results together with the question and decide their order. The model takes 1.2 GB and is fetched only with `--allow-model-download`. `--reranker-model` chooses another one:
 
 ```bash
 corpusdock search "how teams preserve operational knowledge" \
   --retrieval hybrid --match any --rerank --allow-model-download --device mps
 ```
 
-On 105 questions over two private corpora, a passage with the full answer was in the first six results for 97 % with four extra phrasings and the reranker, against 90 % by meaning alone. Reading 50 passages takes about three seconds on an M2 Pro with the extra `mlx`. The reranker orders a short list well and filters a long one badly: over 300 candidates for a broad question it could not tell useful passages from the rest.
+On 105 questions over two private corpora, each put in five ways, a full answer stood first for 86 % with the reranker and for 65 % without it. It was among the first six for 99 % and 94 %. Reading 50 passages takes about four seconds on an M2 Pro with the extra `mlx`. The [comparison of six rerankers](#comparison-of-the-models-tested) shows why this one is the default. Use a reranker to order a short list, not to filter a long one: over 300 candidates for a broad question, Qwen3-Reranker could not tell useful passages from the rest. The others have not been tried there.
 
 ### Evidence-grounded local analysis
 
